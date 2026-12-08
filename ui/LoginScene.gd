@@ -3,6 +3,8 @@ extends Control
 ## 入场不做本地缩放或弹跳，统一由 SceneTransition 宣纸淡出显现；退场仍轻下沉淡出。
 
 const BG_COLOR: Color = Color("#F7F3E8")
+const BootSceneScript: Script = preload("res://ui/BootScene.gd")
+const ApkUpdateBridgeScript: Script = preload("res://ui/components/ApkUpdateBridge.gd")
 ## 450 竖屏卡片两侧各 25px（450-400）/2，满足 ≥24px 安全边距
 const CARD_MARGIN: int = 24
 const CARD_MAX_WIDTH: float = 400.0
@@ -49,6 +51,8 @@ var _busy: bool = false
 ## 退场过渡中：独立于 _busy（登录流程会先置 _busy），防重复触发切场景
 var _exiting: bool = false
 var _health_known: bool = false
+## 登录页独立浮层：老 APK 仅打 .pck 也能在进入游戏前收到整包强制更新。
+var _apk_sheet: BottomSheet
 
 
 func _ready() -> void:
@@ -59,6 +63,11 @@ func _ready() -> void:
 	theme = ThemeBuilder.build_theme()
 	_build_ui()
 	_prefill_auth()
+	_apk_sheet = BottomSheet.new()
+	_apk_sheet.z_index = 120
+	add_child(_apk_sheet)
+	# 登录页 0 秒首检：不依赖设置页手动点「检查更新」。
+	_check_apk_update_async()
 	CloudSaveManager.health_checked.connect(_on_health_checked, CONNECT_ONE_SHOT)
 	CloudSaveManager.probe_server(2.5)
 	# 探针若因系统网络栈异常迟迟不回调，2.8s 后按「未通」兜底，绝不卡住登录页
@@ -75,9 +84,8 @@ func _build_ui() -> void:
 
 ## 右下角天道卷号：纯文字贴角，1px 宣纸色文字阴影保证叠在山石上仍清晰
 func _build_patch_badge() -> void:
-	var rev := CloudSaveManager.get_current_patch_rev()
-	var patch_text := "天道初开" if rev <= 0 else "天道第 %d 卷" % rev
-	var text_value := "v%s · %s" % [ThemeBuilder.APP_DISPLAY_VERSION, patch_text]
+	var rev: int = BootSceneScript.local_installed_rev()
+	var text_value: String = BootSceneScript.version_text_for_rev(rev)
 	var badge := ThemeBuilder.label(text_value, ThemeBuilder.FONT_CAPTION,
 		Color(0.173, 0.165, 0.149, 0.75))
 	badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -650,6 +658,28 @@ func _on_password_submitted(_text: String) -> void:
 func _on_secret_toggle_pressed() -> void:
 	_password_edit.secret = not _password_edit.secret
 	_secret_toggle.text = "显" if _password_edit.secret else "隐"
+
+
+func _check_apk_update_async() -> void:
+	var current: int = BootSceneScript.current_effective_rev()
+	var result: Dictionary = await ApkUpdateBridgeScript.fetch_version_info(current)
+	if not bool(result.get("ok", false)):
+		return
+	var data: Dictionary = result.get("data", {})
+	ApkUpdateBridgeScript.observe_version_data(data)
+	var release: Dictionary = ApkUpdateBridgeScript.normalize_release(
+		data.get("latest_apk", null))
+	if release.is_empty() or not ApkUpdateBridgeScript.is_newer(release):
+		return
+	await ApkUpdateBridgeScript.prompt_when_clear(release,
+		Callable(self, "_silent_save_for_apk"), get_tree())
+
+
+func _silent_save_for_apk() -> void:
+	if CloudSaveManager == null or not CloudSaveManager.has_token() \
+			or CloudSaveManager.is_offline_mode:
+		return
+	CloudSaveManager.call("upload_save", false)
 
 
 ## 连通性判定只控制左下角角标显隐：仅确认服务端连通时显示，断网完全隐藏，

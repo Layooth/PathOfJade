@@ -3,6 +3,7 @@ extends Control
 ## 道身：只读汇总 GameState / DataRegistry 的真实属性与进度，不新增存档字段。
 ## 不声明 class_name：该面板由 MainShell 以 preload 加载，确保 PCK 单发也能生效。
 
+## 随身法宝正中的打坐立绘：使用原有 PNG，与顶部名片 SVG 头像互不混用
 const PORTRAIT_PATH: String = "res://assets/images/dao_portrait.png"
 const PORTRAIT_SIZE: int = 124
 
@@ -64,22 +65,15 @@ func _build_shell() -> void:
 	_scroll.custom_minimum_size.x = 0.0
 	add_child(_scroll)
 
-	var margin := MarginContainer.new()
-	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	margin.add_theme_constant_override("margin_left", 10)
-	margin.add_theme_constant_override("margin_right", 10)
-	margin.add_theme_constant_override("margin_top", 10)
-	margin.add_theme_constant_override("margin_bottom", 10)
-	_scroll.add_child(margin)
-
+	# 与 SkillActionPanel / FarmPanel 等主面板一致：不再叠加第二层 MarginContainer，
+	# 统一使用 MainShell 的 CONTENT_MARGIN 外边距，保证顶卡左边界与顶栏胶囊对齐。
 	_content = BoxContainer.new()
 	_content.vertical = true
 	_content.add_theme_constant_override("separation", 10)
 	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_content.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_content.custom_minimum_size.x = 0.0
-	margin.add_child(_content)
+	_scroll.add_child(_content)
 	_left_col = ThemeBuilder.vbox(8)
 	_right_col = ThemeBuilder.vbox(8)
 	_left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -137,7 +131,7 @@ func _fill_parent_width() -> void:
 
 func _queue_refresh() -> void:
 	_dirty = true
-	if not visible or not is_inside_tree() or _rebuild_queued:
+	if _content == null or not visible or not is_inside_tree() or _rebuild_queued:
 		return
 	_rebuild_queued = true
 	call_deferred("_rebuild")
@@ -145,7 +139,7 @@ func _queue_refresh() -> void:
 
 func _rebuild() -> void:
 	_rebuild_queued = false
-	if not is_inside_tree() or not visible:
+	if _content == null or not is_inside_tree() or not visible:
 		return
 	_dirty = false
 	_clear_content_cards()
@@ -505,6 +499,13 @@ func _rate_text(value: float) -> String:
 	if value > 1.0:
 		return "%.0f%%+" % (value * 100.0)
 	return "%.0f%%" % (value * 100.0)
+
+
+## 装备会心 / 闪避字段已是百分点：2.0 = 2%，极品 2.8 = 2.8%。
+func _equipment_percent_text(value: float) -> String:
+	if absf(value - roundf(value)) < 0.05:
+		return "%d%%" % int(roundf(value))
+	return "%.1f%%" % value
 
 
 func _build_equipment_card() -> void:
@@ -902,10 +903,10 @@ func _equipment_effect_rows(item: ItemData, quality: int, slot: String,
 		rows.append({"label": "命中", "value": "%d" % int(round(
 			float(item.accuracy_bonus) * mult)), "color": ThemeBuilder.COLOR_TEXT_JADE})
 	if item.crit_bonus != 0.0:
-		rows.append({"label": "会心", "value": "%d%%" % int(round(item.crit_bonus * mult)),
+		rows.append({"label": "会心", "value": _equipment_percent_text(item.crit_bonus * mult),
 			"color": ThemeBuilder.COLOR_TEXT_JADE})
 	if item.dodge_bonus != 0.0:
-		rows.append({"label": "闪避", "value": "%d%%" % int(round(item.dodge_bonus * mult)),
+		rows.append({"label": "闪避", "value": _equipment_percent_text(item.dodge_bonus * mult),
 			"color": ThemeBuilder.COLOR_TEXT_JADE})
 	if temper_level > 0:
 		var temper_text := ""
@@ -974,7 +975,8 @@ func _portrait_texture() -> Texture2D:
 			ResourceLoader.CACHE_MODE_REPLACE)
 		if loaded is Texture2D:
 			return loaded as Texture2D
-	return IconLibrary.get_ui_icon("dao_body")
+	push_warning("随身法宝立绘缺失：" + PORTRAIT_PATH)
+	return null
 
 
 func _player_name() -> String:

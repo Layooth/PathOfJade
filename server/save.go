@@ -19,14 +19,38 @@ const (
 	uploadJSONLimit     = 1 << 20    // 覆盖 base64 膨胀后的 JSON 体积
 )
 
-type saveMeta struct {
-	Exists       bool   `json:"exists"`
-	SaveRev      int64  `json:"save_rev"`
-	RealmName    string `json:"realm_name"`
-	SpiritStones string `json:"spirit_stones"`
-	PlaySeconds  int64  `json:"play_seconds"`
-	UpdatedAt    int64  `json:"updated_at"`
+type saveUploadRequest struct {
+	BaseRev       int64   `json:"base_rev"`
+	Force         bool    `json:"force"`
+	RealmName     string  `json:"realm_name"`
+	SpiritStones  string  `json:"spirit_stones"`
+	PlaySeconds   int64   `json:"play_seconds"`
+	RealmOrder    int     `json:"realm_order"`
+	CultivationXP float64 `json:"cultivation_xp"`
+	TowerFloor    int     `json:"tower_floor"`
+	PayloadBase64 string  `json:"payload_gzip_b64"`
 }
+
+type saveMeta struct {
+	Exists        bool    `json:"exists"`
+	SaveRev       int64   `json:"save_rev"`
+	RealmName     string  `json:"realm_name"`
+	RealmOrder    int64   `json:"realm_order"`
+	CultivationXP float64 `json:"cultivation_xp"`
+	TowerFloor    int64   `json:"tower_floor"`
+	SpiritStones  string  `json:"spirit_stones"`
+	PlaySeconds   int64   `json:"play_seconds"`
+	UpdatedAt     int64   `json:"updated_at"`
+	ServerTime    int64   `json:"server_time"`
+}
+
+// cloudSaveRecord 是覆盖前快照所需的完整云档（含 payload）；仅服务端内部使用。
+type cloudSaveRecord struct {
+	saveMeta
+	Payload []byte
+}
+
+const cloudSaveHistoryLimit = 15
 
 // rowQuerier 让元数据读取既能跑在 *sql.DB 上，也能跑在事务内（避免单连接死锁）。
 type rowQuerier interface {
@@ -47,6 +71,7 @@ func (a *App) handleSaveMeta(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, sql.ErrNoRows) {
 		meta = saveMeta{Exists: false}
 	}
+	meta.ServerTime = time.Now().Unix()
 	writeOK(w, meta)
 }
 
@@ -84,17 +109,7 @@ func (a *App) handleSaveUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	uid := uidFrom(r.Context())
 
-	var req struct {
-		BaseRev       int64   `json:"base_rev"`
-		Force         bool    `json:"force"`
-		RealmName     string  `json:"realm_name"`
-		SpiritStones  string  `json:"spirit_stones"`
-		PlaySeconds   int64   `json:"play_seconds"`
-		RealmOrder    int     `json:"realm_order"`    // 可选：0~30 境界下标，旧客户端缺省 0
-		CultivationXP float64 `json:"cultivation_xp"` // 可选：同境界修为，作并列次级排序
-		TowerFloor    int     `json:"tower_floor"`    // 可选：镇魔塔历史最高层
-		PayloadBase64 string  `json:"payload_gzip_b64"`
-	}
+	var req saveUploadRequest
 	if err := decodeJSON(w, r, uploadJSONLimit, &req); err != nil {
 		writeFail(w, http.StatusBadRequest, 4000, "请求体格式不正确或超过 1MB")
 		return
@@ -147,6 +162,19 @@ func (a *App) handleSaveUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 解压读取存档内部真实数据；外层明文字段仅作兼容，以下会被内部值覆盖。
+	audit, auditErr := a.auditSavePayload(uid, payload, &req)
+	if auditErr != nil {
+		writeFail(w, http.StatusBadRequest, 4012, auditErr.Error())
+		return
+	}
+	if len(audit.HardReasons) > 0 {
+		a.markSuspicious(uid, "硬越界："+strings.Join(audit.HardReasons, ";"), true)
+	}
+	if len(audit.RateReasons) > 0 {
+		a.markSuspicious(uid, "短时增量："+strings.Join(audit.RateReasons, ";"), false)
+	}
+
 	now := time.Now().Unix()
 	tx, err := a.db.Begin()
 	if err != nil {
@@ -155,19 +183,39 @@ func (a *App) handleSaveUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	meta, err := readSaveMeta(tx, uid)
+	oldSave, err := readCloudSaveRecord(tx, uid)
 	cloudRev := int64(0)
 	if err == nil {
-		cloudRev = meta.SaveRev
+		cloudRev = oldSave.SaveRev
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		writeFail(w, http.StatusInternalServerError, 5007, "读取云端版本失败")
 		return
 	}
 
 	if !req.Force && cloudRev > req.BaseRev {
-		meta.Exists = true
-		writeFailWithData(w, http.StatusConflict, 4091, "云端存档版本较新", meta)
+		oldSave.Exists = true
+		writeFailWithData(w, http.StatusConflict, 4091, "云端存档版本较新", oldSave.saveMeta)
 		return
+	}
+	// 进度倒退硬拦截：非 force 上传不得用低境界/明显更短修行时长覆盖云端。
+	if !req.Force && oldSave.Exists &&
+		(req.RealmOrder < int(oldSave.RealmOrder) ||
+			req.PlaySeconds+300 < oldSave.PlaySeconds) {
+		writeFailWithData(w, http.StatusConflict, 4093,
+			"云端存档进度更高，已阻止覆盖", oldSave.saveMeta)
+		return
+	}
+
+	// 覆盖已有云档前，必须把旧档完整写入历史快照；正常与 force 覆盖都执行。
+	if oldSave.Exists {
+		reason := "overwrite"
+		if req.Force {
+			reason = "force_overwrite"
+		}
+		if err := backupCloudSaveTx(tx, uid, oldSave, reason, now); err != nil {
+			writeFail(w, http.StatusInternalServerError, 5012, "备份旧云档失败")
+			return
+		}
 	}
 
 	newRev := cloudRev + 1
@@ -198,24 +246,71 @@ ON CONFLICT(user_id) DO UPDATE SET
 		writeFail(w, http.StatusInternalServerError, 5011, "提交存档事务失败")
 		return
 	}
+	// 新云档已落库：立即失效榜单缓存，保证刚上传的修为/层数在下次观榜即可见，
+	// 不必再等 20 秒 TTL（天道榜打开前的按需补传依赖这一点）。
+	a.invalidateLeaderboardCache()
 	writeOK(w, map[string]any{
-		"save_rev":   newRev,
-		"updated_at": now,
+		"save_rev":    newRev,
+		"updated_at":  now,
+		"server_time": now,
 	})
 }
 
 func readSaveMeta(q rowQuerier, uid int64) (saveMeta, error) {
 	var meta saveMeta
 	err := q.QueryRow(
-		`SELECT save_rev, realm_name, spirit_stones, play_seconds, updated_at
+		`SELECT save_rev, realm_name, realm_order, cultivation_xp, tower_floor,
+		        spirit_stones, play_seconds, updated_at
 		 FROM cloud_saves WHERE user_id = ?`, uid).
-		Scan(&meta.SaveRev, &meta.RealmName, &meta.SpiritStones, &meta.PlaySeconds,
-			&meta.UpdatedAt)
+		Scan(&meta.SaveRev, &meta.RealmName, &meta.RealmOrder, &meta.CultivationXP,
+			&meta.TowerFloor, &meta.SpiritStones, &meta.PlaySeconds, &meta.UpdatedAt)
 	if err != nil {
 		return meta, err
 	}
 	meta.Exists = true
 	return meta, nil
+}
+
+// readCloudSaveRecord 读取覆盖前快照所需的完整云档；与 readSaveMeta 共用 saveMeta 口径。
+func readCloudSaveRecord(q rowQuerier, uid int64) (cloudSaveRecord, error) {
+	var record cloudSaveRecord
+	err := q.QueryRow(
+		`SELECT save_rev, realm_name, realm_order, cultivation_xp, tower_floor,
+		        spirit_stones, play_seconds, updated_at, payload
+		 FROM cloud_saves WHERE user_id = ?`, uid).
+		Scan(&record.SaveRev, &record.RealmName, &record.RealmOrder,
+			&record.CultivationXP, &record.TowerFloor, &record.SpiritStones,
+			&record.PlaySeconds, &record.UpdatedAt, &record.Payload)
+	if err != nil {
+		return record, err
+	}
+	record.Exists = true
+	return record, nil
+}
+
+// backupCloudSaveTx 在同一事务内留存即将被覆盖的旧云档，并只保留最近 15 条。
+func backupCloudSaveTx(tx *sql.Tx, uid int64, old cloudSaveRecord,
+	reason string, now int64) error {
+	if !old.Exists {
+		return nil
+	}
+	if _, err := tx.Exec(`
+INSERT INTO cloud_save_history(user_id, save_rev, realm_name, realm_order,
+                              cultivation_xp, tower_floor, spirit_stones,
+                              play_seconds, payload, saved_at, backup_reason)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		uid, old.SaveRev, old.RealmName, old.RealmOrder, int64(old.CultivationXP),
+		old.TowerFloor, old.SpiritStones, old.PlaySeconds, old.Payload, now,
+		reason); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`
+DELETE FROM cloud_save_history
+WHERE user_id = ? AND id NOT IN (
+    SELECT id FROM cloud_save_history
+    WHERE user_id = ? ORDER BY id DESC LIMIT ?
+)`, uid, uid, cloudSaveHistoryLimit)
+	return err
 }
 
 // clampSpiritStones 仅当可解析数值为负时归 "0"；紧凑格式文本（如「1.5万」）原样保留。

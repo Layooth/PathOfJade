@@ -170,7 +170,9 @@ func _state_signature() -> String:
 	var parts: Array[String] = []
 	if CombatEngine.is_active():
 		var enemy = CombatEngine.get_current_enemy()
-		parts.append("c:%s" % (enemy.id if enemy != null else "?"))
+		# 塔层号必须进签名：换层但敌人同名时也要刷新「镇魔N」标签与跳转目标
+		parts.append("c:%s:%d" % [enemy.id if enemy != null else "?",
+			int(CombatEngine.tower_floor)])
 	for slot in range(GameState.SLOT_COUNT):
 		parts.append("%d:%s" % [slot, GameState.get_active_action(slot)])
 	return "|".join(parts)
@@ -402,8 +404,12 @@ func _build_combat_row() -> Control:
 	if enemy != null:
 		icon.texture = IconLibrary.get_enemy_icon(enemy.get_icon_key())
 	row.add_child(icon)
-	row.add_child(_make_chip("镇魔" if CombatEngine.tower_floor > 0 else "历练",
-		ThemeBuilder.COLOR_CINNABAR))
+	var tower_floor := maxi(0, int(CombatEngine.tower_floor))
+	var in_tower := CombatEngine.is_tower_mode()
+	var mode_chip := _make_chip("镇魔%d" % tower_floor if in_tower else "历练",
+		ThemeBuilder.COLOR_CINNABAR)
+	mode_chip.tooltip_text = "镇魔塔 · 第 %d 层" % tower_floor if in_tower else "秘境历练"
+	row.add_child(mode_chip)
 	var grade_id := ""
 	if enemy != null:
 		var egrade: Dictionary = DataRegistry.get_enemy_grade(enemy.id)
@@ -419,11 +425,13 @@ func _build_combat_row() -> Control:
 	bar.add_theme_stylebox_override("fill",
 		ThemeBuilder.flat_box(ThemeBuilder.COLOR_CINNABAR, 3, 0, 0))
 	row.add_child(mid_data["mid"])
-	row.add_child(_build_ops("前往查看", "遁出秘境",
+	row.add_child(_build_ops("前往查看", "撤出镇魔塔" if in_tower else "遁出秘境",
 		ThemeBuilder.COLOR_CINNABAR,
 		func() -> void:
 			hide_island()
-			EventBus.navigate_to_source.emit({"type": "combat"}),
+			# 按当前实际战斗模式跳转：镇魔塔 → tower，秘境历练 → combat
+			EventBus.navigate_to_source.emit(
+				{"type": "tower"} if in_tower else {"type": "combat"}),
 		func() -> void:
 			CombatEngine.stop_combat("灵岛遁出")
 			_after_line_changed()))

@@ -187,6 +187,16 @@ func _build_purify_card() -> void:
 	box.add_child(ThemeBuilder.wrap_label("下一阶：%s · 需 %s" % [
 		str(plan.get("name", "")), _realm_label(int(plan.get("realm", 0)))],
 		ThemeBuilder.FONT_BODY, ThemeBuilder.COLOR_TEXT_PRIMARY))
+	var preview_parts: Array[String] = []
+	for entry in SpiritRootSystem.get_grade_summary(int(plan.get("grade", 1)),
+			SpiritRootSystem.get_element()):
+		var dict: Dictionary = entry
+		preview_parts.append("%s %s" % [str(dict.get("label", "")),
+			str(dict.get("value", ""))])
+	if not preview_parts.is_empty():
+		box.add_child(ThemeBuilder.wrap_label(
+			"纯化后效果：%s" % " · ".join(preview_parts),
+			ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_TEXT_JADE))
 	var items: Dictionary = plan.get("items", {})
 	for item_id in items.keys():
 		var need := int(items[item_id])
@@ -222,8 +232,11 @@ func _build_switch_card() -> void:
 	box.add_child(ThemeBuilder.card_title_label("五行亲和切换",
 		ThemeBuilder.FONT_CARD_TITLE, ThemeBuilder.COLOR_TEXT_TITLE_GOLD))
 	var cost := SpiritRootSystem.get_switch_cost()
-	box.add_child(ThemeBuilder.wrap_label(
-		"导引改脉保留当前品阶，仅切换主灵根方向（每次需 %d 灵石）。" % cost,
+	var grade := SpiritRootSystem.get_grade()
+	var hint := "导引改脉保留当前品阶，仅切换主灵根方向（每次需 %d 灵石）。" % cost
+	if grade <= 0:
+		hint = "五灵根时导引尚未生效；下表为纯化至四灵根后的方向预览，届时每次改脉需 %d 灵石。" % cost
+	box.add_child(ThemeBuilder.wrap_label(hint,
 		ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_TEXT_SECONDARY))
 	for element in SpiritRootSystem.ELEMENT_KEYS:
 		var key := str(element)
@@ -231,7 +244,9 @@ func _build_switch_card() -> void:
 
 
 func _switch_row(element: String, cost: int) -> Control:
-	var current := element == SpiritRootSystem.get_element()
+	var grade := SpiritRootSystem.get_grade()
+	var has_affinity := grade > 0
+	var current := has_affinity and element == SpiritRootSystem.get_element()
 	var card := ThemeBuilder.card_panel(
 		ThemeBuilder.COLOR_JADE_PAPER if current else ThemeBuilder.COLOR_CARD_DEEP,
 		ThemeBuilder.COLOR_JADE_DARK if current else ThemeBuilder.COLOR_BORDER, 6, 6)
@@ -249,18 +264,36 @@ func _switch_row(element: String, cost: int) -> Control:
 	info.add_child(ThemeBuilder.label("%s灵根" % SpiritRootSystem.element_name(element),
 		ThemeBuilder.FONT_CAPTION,
 		ThemeBuilder.COLOR_TEXT_JADE if current else ThemeBuilder.COLOR_TEXT_PRIMARY))
-	var effect := SpiritRootSystem.get_effect_text(element, SpiritRootSystem.get_grade())
+	var effect := ""
+	if not has_affinity:
+		var preview_parts: Array[String] = []
+		for entry in SpiritRootSystem.get_grade_summary(1, element):
+			var dict: Dictionary = entry
+			preview_parts.append("%s %s" % [str(dict.get("label", "")),
+				str(dict.get("value", ""))])
+		effect = "四灵根起 · %s行：%s" % [
+			SpiritRootSystem.element_name(element), " · ".join(preview_parts)]
+	else:
+		effect = SpiritRootSystem.get_effect_text(element, grade)
 	for part in effect.split(" · "):
 		var part_label := ThemeBuilder.wrap_label(str(part), ThemeBuilder.FONT_CAPTION,
 			ThemeBuilder.COLOR_TEXT_SECONDARY)
 		info.add_child(part_label)
-	var button := ThemeBuilder.small_button("当前主脉" if current else "导引切换")
+	var button_text := "当前主脉" if current else "导引切换"
+	if not has_affinity:
+		button_text = "纯化后可切"
+	var button := ThemeBuilder.small_button(button_text)
 	button.custom_minimum_size = Vector2(96, ThemeBuilder.TOUCH_MIN)
 	button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	button.clip_text = true
 	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	button.disabled = current or GameState.get_item_count(DataRegistry.SPIRIT_STONE) < cost
-	if current:
+	button.disabled = not has_affinity or current \
+		or GameState.get_item_count(DataRegistry.SPIRIT_STONE) < cost
+	if not has_affinity:
+		ThemeBuilder.apply_secondary_button(button)
+		button.add_theme_color_override("font_disabled_color", ThemeBuilder.COLOR_TEXT_MUTED)
+		button.tooltip_text = "纯化至四灵根后方可导引改脉"
+	elif current:
 		ThemeBuilder.apply_secondary_button(button)
 		button.add_theme_color_override("font_disabled_color", ThemeBuilder.COLOR_TEXT_JADE)
 		button.tooltip_text = "当前生效主灵根"

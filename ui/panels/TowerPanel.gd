@@ -9,9 +9,10 @@ const UNLOCK_LABEL: String = "筑基初期"
 const UNLOCK_DESC: String = "镇魔塔可逐层挑战妖魔，领取首通灵石与每日俸禄，并记录历史最高层。突破至筑基初期后开启。"
 
 var _normal_root: Control
+## 整页滚动容器：450×800 + 1.20 大字体时内容超高，必须能滑到最底部
+var _page_scroll: ScrollContainer
 var _lock_card: PanelContainer
 var _stage: CombatStage
-var _floor_label: Label
 var _best_label: Label
 var _next_reward_label: Label
 var _salary_button: Button
@@ -23,6 +24,10 @@ var _potion_row: GridContainer
 var _start_button: Button
 var _stop_button: Button
 var _auto_button: Button
+## 连闯开关：左侧方框指示 + 文案，紧凑不铺满整行
+var _auto_label: Label
+var _auto_indicator: PanelContainer
+var _auto_indicator_dot: PanelContainer
 var _prev_button: Button
 var _next_button: Button
 var _floor: int = 1
@@ -142,11 +147,22 @@ func _build_lock_card() -> PanelContainer:
 
 
 func _build() -> void:
+	# 整页一体化滚动：头部 / 舞台 / 妖魔卡 / 纪要都在同一张滚动页里，
+	# 竖屏大字体下允许自然增高并滑到底，不再被面板底边裁切。
+	_page_scroll = ThemeBuilder.scroll_container()
+	_page_scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_page_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	add_child(_page_scroll)
+	var page := ThemeBuilder.vbox(0)
+	page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_page_scroll.add_child(page)
 	var root := ThemeBuilder.vbox(10)
 	_normal_root = root
-	add_child(root)
-	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_theme_constant_override("separation", 10)
+	page.add_child(root)
 
 	var header := ThemeBuilder.card_panel()
 	root.add_child(header)
@@ -198,10 +214,7 @@ func _build() -> void:
 	_right_col = right
 	_body = body
 
-	_floor_label = ThemeBuilder.card_title_label("镇魔塔 · 第 1 层",
-		ThemeBuilder.FONT_CARD_TITLE, ThemeBuilder.COLOR_AMBER)
-	_floor_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	left.add_child(_floor_label)
+	# 舞台顶部已有书法体「镇魔塔 · 第 X 层」，此处不再重复层数标题
 	# 首通节点神赐预告：下一重奖内容一目了然
 	_next_reward_label = ThemeBuilder.wrap_label("", ThemeBuilder.FONT_CAPTION,
 		ThemeBuilder.COLOR_TEXT_JADE)
@@ -219,46 +232,82 @@ func _build() -> void:
 	left.add_child(_stage)
 	_stage_base_h = _stage.custom_minimum_size.y
 
-	var button_row := ThemeBuilder.hbox(6)
-	left.add_child(button_row)
-	_prev_button = ThemeBuilder.small_button("上一层")
-	_prev_button.custom_minimum_size = Vector2(0, 44)
-	ThemeBuilder.apply_font_size(_prev_button, ThemeBuilder.FONT_CAPTION)
-	_prev_button.pressed.connect(_on_floor_step.bind(-1))
-	button_row.add_child(_prev_button)
-	_next_button = ThemeBuilder.small_button("下一层")
-	_next_button.custom_minimum_size = Vector2(0, 44)
-	ThemeBuilder.apply_font_size(_next_button, ThemeBuilder.FONT_CAPTION)
-	_next_button.pressed.connect(_on_floor_step.bind(1))
-	button_row.add_child(_next_button)
-
+	# 两行满宽按钮：第一行双主操作，第二行选层 + 连闯开关，右侧不留空
+	var buttons := ThemeBuilder.vbox(6)
+	left.add_child(buttons)
+	var primary_row := ThemeBuilder.hbox(6)
+	buttons.add_child(primary_row)
 	_start_button = ThemeBuilder.button("开始冲层")
 	_start_button.custom_minimum_size = Vector2(0, 46)
 	_start_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_start_button.size_flags_stretch_ratio = 6.0
-	ThemeBuilder.apply_font_size(_start_button, ThemeBuilder.FONT_CARD_TITLE)
+	_start_button.size_flags_stretch_ratio = 1.0
 	ThemeBuilder.apply_brush_kai(_start_button)
 	ThemeBuilder.apply_primary_button(_start_button)
+	ThemeBuilder.apply_font_size(_start_button, ThemeBuilder.FONT_BODY)
 	_start_button.pressed.connect(_on_start_pressed)
-	button_row.add_child(_start_button)
+	primary_row.add_child(_start_button)
 	_stop_button = ThemeBuilder.button("撤出镇魔塔")
 	_stop_button.custom_minimum_size = Vector2(0, 46)
 	_stop_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_stop_button.size_flags_stretch_ratio = 4.0
-	ThemeBuilder.apply_font_size(_stop_button, 14)
+	_stop_button.size_flags_stretch_ratio = 1.0
 	ThemeBuilder.apply_brush_kai(_stop_button)
-	ThemeBuilder.apply_secondary_button(_stop_button)
+	_apply_stop_button_style()
+	ThemeBuilder.apply_font_size(_stop_button, ThemeBuilder.FONT_BODY)
 	_stop_button.pressed.connect(_on_stop_pressed)
-	button_row.add_child(_stop_button)
+	primary_row.add_child(_stop_button)
 
-	_auto_button = ThemeBuilder.small_button("连闯下一层")
+	var secondary_row := ThemeBuilder.hbox(6)
+	buttons.add_child(secondary_row)
+	_prev_button = ThemeBuilder.small_button("上一层")
+	_prev_button.custom_minimum_size = Vector2(0, 46)
+	_prev_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_prev_button.size_flags_stretch_ratio = 1.0
+	ThemeBuilder.apply_font_size(_prev_button, ThemeBuilder.FONT_BODY)
+	_prev_button.pressed.connect(_on_floor_step.bind(-1))
+	secondary_row.add_child(_prev_button)
+	_next_button = ThemeBuilder.small_button("下一层")
+	_next_button.custom_minimum_size = Vector2(0, 46)
+	_next_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_next_button.size_flags_stretch_ratio = 1.0
+	ThemeBuilder.apply_font_size(_next_button, ThemeBuilder.FONT_BODY)
+	_next_button.pressed.connect(_on_floor_step.bind(1))
+	secondary_row.add_child(_next_button)
+
+	# 连闯开关占第二行最大比例，左侧方框指示 + 简短文案，绝不留孤立半行
+	_auto_button = ThemeBuilder.button("")
 	_auto_button.toggle_mode = true
 	_auto_button.button_pressed = GameState.is_flag("tower_auto", true)
+	_auto_button.custom_minimum_size = Vector2(0, 46)
 	_auto_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ThemeBuilder.apply_font_size(_auto_button, ThemeBuilder.FONT_CAPTION)
-	ThemeBuilder.apply_toggle_button(_auto_button, _auto_button.button_pressed)
+	_auto_button.size_flags_stretch_ratio = 1.5
+	_auto_button.focus_mode = Control.FOCUS_NONE
+	var auto_row := ThemeBuilder.hbox(6)
+	auto_row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	auto_row.offset_left = 8.0
+	auto_row.offset_right = -8.0
+	auto_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	auto_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_auto_button.add_child(auto_row)
+	_auto_indicator = PanelContainer.new()
+	_auto_indicator.custom_minimum_size = Vector2(16, 16)
+	_auto_indicator.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_auto_indicator.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	auto_row.add_child(_auto_indicator)
+	var dot_center := CenterContainer.new()
+	dot_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_auto_indicator.add_child(dot_center)
+	_auto_indicator_dot = PanelContainer.new()
+	_auto_indicator_dot.custom_minimum_size = Vector2(7, 7)
+	_auto_indicator_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dot_center.add_child(_auto_indicator_dot)
+	_auto_label = ThemeBuilder.label("", ThemeBuilder.FONT_BODY,
+		ThemeBuilder.COLOR_TEXT_SECONDARY)
+	_auto_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ThemeBuilder.apply_font_size(_auto_label, ThemeBuilder.FONT_BODY)
+	auto_row.add_child(_auto_label)
 	_auto_button.toggled.connect(_on_auto_toggled)
-	left.add_child(_auto_button)
+	secondary_row.add_child(_auto_button)
+	_apply_auto_switch_style(_auto_button.button_pressed)
 
 	var info := ThemeBuilder.card_panel(ThemeBuilder.COLOR_CARD_DEEP, ThemeBuilder.COLOR_BORDER, 12, 10)
 	info.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -298,6 +347,11 @@ func _build() -> void:
 
 	# ---- 战斗纪要：宽屏横跨两栏下方，竖屏接在妖魔 / 消耗品卡后
 	_build_log_card()
+	# 底部安全边距：滚到最底时最后一张卡不贴住底栏 / 屏幕边缘
+	var bottom_pad := Control.new()
+	bottom_pad.custom_minimum_size = Vector2(0, 28)
+	bottom_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(bottom_pad)
 	ThemeBuilder.prepare_touch(root)
 	_info_base_h = info.get_combined_minimum_size().y
 	_apply_width(EventBus.workspace_width)
@@ -554,7 +608,32 @@ func _on_stop_pressed() -> void:
 
 func _on_auto_toggled(pressed: bool) -> void:
 	GameState.flags["tower_auto"] = pressed
-	ThemeBuilder.apply_toggle_button(_auto_button, pressed)
+	_apply_auto_switch_style(pressed)
+
+
+## 开关样式：开启=翠玉实心 + 白色方框内圆点；关闭=常规可点按钮 + 空心方框。
+func _apply_auto_switch_style(pressed: bool) -> void:
+	if _auto_button == null or _auto_label == null or _auto_indicator == null:
+		return
+	if pressed:
+		ThemeBuilder.apply_primary_button(_auto_button)
+	else:
+		ThemeBuilder.apply_secondary_button(_auto_button)
+	var fg := ThemeBuilder.COLOR_CARD if pressed else ThemeBuilder.COLOR_TEXT
+	_auto_label.text = "连闯：已开启" if pressed else "连闯：未开启"
+	ThemeBuilder.apply_font_size(_auto_label, ThemeBuilder.FONT_BODY)
+	for key in ["font_color", "font_hover_color", "font_pressed_color"]:
+		_auto_label.add_theme_color_override(key, fg)
+	var outer_bg := ThemeBuilder.COLOR_CARD if pressed else Color(0, 0, 0, 0)
+	var outer_border := ThemeBuilder.COLOR_CARD if pressed else ThemeBuilder.COLOR_TEXT_MUTED
+	_auto_indicator.add_theme_stylebox_override("panel",
+		ThemeBuilder.panel_box(outer_bg, outer_border, 4, 1, 0))
+	_auto_indicator_dot.visible = pressed
+	if pressed:
+		_auto_indicator_dot.add_theme_stylebox_override("panel",
+			ThemeBuilder.circle_box(ThemeBuilder.COLOR_JADE_DARK, 7.0))
+	_auto_button.tooltip_text = "开启后每破一层自动冲击下一层" if pressed \
+		else "轻触开启：每破一层自动冲击下一层"
 
 
 ## 下一重奖预告文案：每 5 层节点，偶数赐奇珍 / 奇数赐仙盟礼
@@ -600,6 +679,25 @@ func _on_salary_pressed() -> void:
 	refresh()
 
 
+## 镇魔塔妖魔名统一沉稳朱砂（妖王略深），与战斗舞台敌名同口径。
+func _enemy_name_ink(enemy: EnemyData) -> String:
+	var ink := ThemeBuilder.COLOR_ENEMY_BOSS_NAME if enemy.is_boss \
+		else ThemeBuilder.COLOR_ENEMY_NAME
+	return "[color=%s]%s[/color]" % [ThemeBuilder.hex(ink), enemy.display_name]
+
+
+## 撤出按钮：淡朱砂撤回风；禁用态用更浅的朱砂底，保留语义但不误导为可点。
+func _apply_stop_button_style() -> void:
+	if _stop_button == null:
+		return
+	ThemeBuilder.apply_secondary_button(_stop_button, true)
+	var disabled_bg := ThemeBuilder.COLOR_CINNABAR_SOFT.lerp(
+		ThemeBuilder.COLOR_CARD, 0.35)
+	_stop_button.add_theme_stylebox_override("disabled",
+		ThemeBuilder.panel_box(disabled_bg, ThemeBuilder.COLOR_CINNABAR_EDGE, 8, 1, 10))
+	_stop_button.add_theme_color_override("font_disabled_color", Color("#A58B84"))
+
+
 func refresh() -> void:
 	_apply_unlock_gate()
 	if not _is_unlocked():
@@ -616,7 +714,6 @@ func refresh() -> void:
 		_floor = CombatEngine.tower_floor
 	else:
 		_floor = clampi(_floor, 1, max_floor)
-	_floor_label.text = "镇魔塔 · 第 %d 层" % _floor
 	_best_label.text = "历史最高 %d 层" % GameState.tower_highest_floor
 	# 下一重奖预告 + 今日俸禄状态
 	_next_reward_label.text = ThemeBuilder.protect_phrases(_next_reward_text())
@@ -631,7 +728,12 @@ func refresh() -> void:
 	_start_button.disabled = running
 	_start_button.text = "冲层中…" if running else "开始冲层"
 	_stop_button.disabled = not running
-	ThemeBuilder.apply_secondary_button(_stop_button, running)
+	# 撤出始终保留淡朱砂撤回风；禁用态用更浅的朱砂底 + 灰字，仍能一眼识别
+	_apply_stop_button_style()
+	var auto_on := GameState.is_flag("tower_auto", true)
+	if _auto_button.button_pressed != auto_on:
+		_auto_button.set_pressed_no_signal(auto_on)
+	_apply_auto_switch_style(auto_on)
 
 	# 选层：第 1 层禁用 ◀；到达已解锁上限时 ▶ 置灰但仍可点（点了给 Toast 说明）
 	_prev_button.disabled = _floor <= 1
@@ -640,11 +742,12 @@ func refresh() -> void:
 	_next_button.modulate = Color(1, 1, 1, 0.45) if next_locked else Color(1, 1, 1, 1)
 	_next_button.tooltip_text = "" if not next_locked else "需先击败当前层妖魔方可继续深入"
 
+	_stage.set_map_title("镇魔塔 · 第 %d 层" % _floor)
 	var enemy := CombatEngine.get_current_enemy() if running else DataRegistry.get_tower_enemy(_floor)
 	if enemy != null:
 		_enemy_stat_label.text = ThemeBuilder.protect_phrases(
 		"%s\n气血 %s · 攻击 %s · 防御 %s · 间隔 %.1fs%s" % [
-			ThemeBuilder.format_enemy_grade_bbcode(enemy.id, enemy.display_name),
+			_enemy_name_ink(enemy),
 			GameFormulas.format_num(float(enemy.max_hp)),
 			GameFormulas.format_num(float(enemy.attack)),
 			GameFormulas.format_num(float(enemy.defense)),
@@ -724,14 +827,13 @@ func _refresh_live() -> void:
 	# 「连闯下一层」自动推进时同步选中层数与顶部标题/下一重奖预览
 	if _floor != CombatEngine.tower_floor:
 		_floor = CombatEngine.tower_floor
-		_floor_label.text = "镇魔塔 · 第 %d 层" % _floor
 		_next_reward_label.text = ThemeBuilder.protect_phrases(_next_reward_text())
 	var enemy := CombatEngine.get_current_enemy()
 	if enemy == null:
 		return
 	_enemy_stat_label.text = ThemeBuilder.protect_phrases(
 		"%s\n气血 %s / %s · 攻击 %s · 防御 %s%s" % [
-			ThemeBuilder.format_enemy_grade_bbcode(enemy.id, enemy.display_name),
+			_enemy_name_ink(enemy),
 			GameFormulas.format_num(float(maxi(0, CombatEngine.enemy_hp))),
 			GameFormulas.format_num(float(enemy.max_hp)),
 			GameFormulas.format_num(float(enemy.attack)),

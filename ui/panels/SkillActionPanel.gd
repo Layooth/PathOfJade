@@ -61,12 +61,16 @@ var _layout_stale: bool = false
 
 
 func _ready() -> void:
+	clip_contents = true
 	_build()
 	_connect_signals()
 	visibility_changed.connect(_on_visibility_changed)
+	resized.connect(_on_self_resized)
+	call_deferred("_fill_parent_width")
 	refresh_header()
 	refresh_pool()
 	_apply_layout(EventBus.current_layout, EventBus.workspace_width)
+	call_deferred("_fill_parent_width")
 
 
 func _on_layout_changed(mode: int, _vp_size: Vector2, workspace_width: float) -> void:	_apply_layout(mode, workspace_width)
@@ -124,6 +128,8 @@ func _build() -> void:
 	_shell = ThemeBuilder.vbox(10)
 	add_child(_shell)
 	_shell.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_shell.custom_minimum_size.x = 0.0
+	_shell.clip_contents = true
 	_shell.add_theme_constant_override("separation", 10)
 
 	var meta := DataRegistry.get_skill_meta(skill_id)
@@ -258,6 +264,7 @@ func _build() -> void:
 
 	# ---- 动作卡片：GridContainer，按工作区宽度 1/2/3 列
 	var scroll := ThemeBuilder.scroll_container()
+	scroll.custom_minimum_size.x = 0.0
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	# 显式开启裁切：滚出视口的卡片特效/飘字被容器边界挡住（配合 ActionCard 视口校验双保险）
 	scroll.clip_contents = true
@@ -343,13 +350,17 @@ func refresh_header() -> void:
 	# 第二行右侧不重复等级：满级简短横幅或紧凑经验进度（辅助灰）
 	if capped:
 		_xp_value_label.text = ""
-		_xp_label.text = "已臻化境"
+		# 仅全游戏绝对上限 150 重才是「已臻化境」；受当前境界封顶时写「本境圆满」。
+		if level >= GameFormulas.MAX_SKILL_LEVEL:
+			_xp_label.text = "已臻化境"
+			_xp_label.tooltip_text = "百艺已至全游戏最终上限 %d 重" % GameFormulas.MAX_SKILL_LEVEL
+		else:
+			_xp_label.text = "本境圆满"
+			var next_cap_realm := _next_cap_realm()
+			_xp_label.tooltip_text = "" if next_cap_realm == null else \
+				"突破「%s」后解锁至 %d 重" % [
+					_tier_name(next_cap_realm.tier), next_cap_realm.skill_level_cap]
 		_xp_label.add_theme_color_override("font_color", ThemeBuilder.COLOR_TEXT_JADE)
-		# 悬停补充下一境界解锁细节（正文保持精简，防 450px 折行）
-		var next_cap_realm := _next_cap_realm()
-		_xp_label.tooltip_text = "" if next_cap_realm == null else \
-			"突破「%s」后解锁至 %d 重" % [
-				_tier_name(next_cap_realm.tier), next_cap_realm.skill_level_cap]
 	else:
 		_xp_value_label.text = "%s / %s" % [
 			GameFormulas.format_num(float(progress["into"])),
@@ -758,6 +769,25 @@ func _clear(node: Node) -> void:
 	for child in node.get_children():
 		node.remove_child(child)
 		child.queue_free()
+
+
+func _on_self_resized() -> void:
+	call_deferred("_fill_parent_width")
+
+
+## 1.20 字档下卡片最小宽可能把整棵 VBox 撑宽；强制回到父级可用宽并裁切内部内容
+func _fill_parent_width() -> void:
+	if not is_inside_tree():
+		return
+	var width := size.x
+	if width <= 0.0:
+		width = get_parent_area_size().x
+	if width <= 0.0:
+		return
+	if _shell != null:
+		_shell.size.x = width
+	if _scroll != null:
+		_scroll.size.x = width
 
 
 func _on_visibility_changed() -> void:

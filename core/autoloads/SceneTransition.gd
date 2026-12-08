@@ -69,8 +69,8 @@ class InkRing:
 			draw_arc(center, radius, start, end, 18, color, line_width, true)
 			var start_point := center + Vector2(radius * cos(start), radius * sin(start))
 			var end_point := center + Vector2(radius * cos(end), radius * sin(end))
-			draw_circle(start_point, 1.5, color, true, 1.0, true)
-			draw_circle(end_point, 1.5, color, true, 1.0, true)
+			draw_circle(start_point, 1.5, color, true)
+			draw_circle(end_point, 1.5, color, true)
 
 var _layer: CanvasLayer
 var _mask: ColorRect

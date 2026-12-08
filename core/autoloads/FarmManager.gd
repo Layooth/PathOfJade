@@ -282,7 +282,7 @@ func unlock_plot(index: int) -> bool:
 # ---------------------------------------------------------------- 时间与状态
 
 func _now() -> float:
-	return Time.get_unix_time_from_system()
+	return float(CloudSaveManager.get_trusted_unix_time())
 
 
 func is_empty(index: int) -> bool:
@@ -557,11 +557,11 @@ func _plot_crop_tier(plot: Dictionary) -> int:
 	return int(DataRegistry.get_material_grade(crop_id).get("tier", 1))
 
 
-## 批量施肥期间静音逐次 toast / 震动 / farm_changed（一键催熟连施几十次会卡死 UI）
+## 批量施肥期间静音逐次 toast / 震动 / farm_changed（一键施肥连施几十次会卡死 UI）
 var _batch_quiet := false
 
 
-## 一键催熟：为单块生长中的灵田自动补施至每轮 3 次上限，绝不突破上限。
+## 一键施肥：为单块生长中的灵田自动补施至每轮 3 次上限，绝不突破上限。
 ## 指定草药时严格使用该近阶草药；未指定时按低阶→高阶顺序选合资格灵草。
 ## 整轮只在结束时补发一次 inventory/farm 变更信号，杜绝逐次全量重建。
 func batch_fertilize_to_ripe(index: int, preferred_id: String = "",
@@ -598,8 +598,8 @@ func batch_fertilize_to_ripe(index: int, preferred_id: String = "",
 	}
 
 
-## 是否存在可继续一键催熟的生长地块（用于主按钮置灰与「灵肥已足」提示）
-## 一键催熟全部生长地块（FarmPanel 与右栏洞府态势共用同一逻辑）：
+## 是否存在可继续一键施肥的生长地块（用于主按钮置灰与「灵肥已足」提示）
+## 一键施肥全部生长地块（FarmPanel 与右栏洞府态势共用同一逻辑）：
 ## 逐块静默补施至 3 次上限或草药耗尽，返回 {plots: 实际催熟块数, consumed: 消耗汇总}
 func ripen_all_plots(preferred_id: String = "") -> Dictionary:
 	var did := 0

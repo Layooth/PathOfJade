@@ -108,27 +108,193 @@
   .patch-item .rev{color:var(--gold);font-weight:600;margin-right:8px}
   .patch-item .fn{color:var(--ink);margin-right:8px}
   .patch-item .meta{color:var(--ink-mute);font-size:11px}
-  .patch-item .notes{color:var(--ink-soft);margin-top:2px}
+  .patch-item .notes{color:var(--ink-soft);margin-top:2px;white-space:pre-wrap;word-break:break-word}
   .patch-item .patch-ops{display:flex;justify-content:flex-end;margin-top:6px}
   /* 名录搜索与排序 */
   .toolinput{flex:1 1 220px;width:auto}
   .toolselect{flex:0 0 170px;width:auto}
   .online{color:var(--jade);font-weight:600}
   .offline{color:var(--ink-mute)}
+  .danger{color:var(--cinnabar);font-weight:600}
   /* 仙盟传书 */
   .mail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
   .mail-items{display:flex;flex-direction:column;gap:8px;margin:8px 0 4px}
   .mail-item-row{display:grid;grid-template-columns:1.2fr .5fr .9fr auto;gap:8px;align-items:center}
   .mail-item-hint{font-size:11px;color:var(--ink-mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .mail-item-hint.match{color:var(--jade)}
+  .mail-picker-trigger{display:flex;gap:8px;align-items:center;margin:8px 0}
+  .mail-picker-trigger input{flex:1 1 auto;min-width:0;cursor:pointer;background:var(--paper)}
+  .mail-picker-trigger button{flex:0 0 auto;white-space:nowrap}
+  .mail-item-row{grid-template-columns:minmax(0,1.5fr) 76px auto;gap:8px;align-items:center}
+  .mail-item-main{min-width:0;display:flex;flex-direction:column;gap:1px}
+  .mail-item-name{font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mail-item-id{font-size:11px;color:var(--ink-mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mail-item-count{width:76px}
+  .mail-item-row .mail-item-hint{grid-column:1 / -1;margin-top:-2px}
   .mail-hist{max-height:320px;overflow:auto;border-top:1px dashed var(--line);margin-top:14px;padding-top:8px}
   .mail-hist-item{padding:9px 10px;border:1px solid var(--line);border-radius:7px;background:var(--paper);margin-bottom:8px;font-size:12px;line-height:1.65}
+  .item-picker-mask{position:fixed;inset:0;z-index:90;display:none;align-items:center;justify-content:center;padding:14px;background:rgba(38,33,28,.32)}
+  .item-picker-mask.open{display:flex}
+  .item-picker{
+    width:min(900px,100%);max-height:calc(100vh - 28px);display:flex;flex-direction:column;
+    overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--card);
+    box-shadow:0 18px 60px rgba(38,33,28,.24);
+  }
+  .item-picker-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:14px 16px 8px}
+  .item-picker-head h3{margin:0;font-size:17px;letter-spacing:.08em}
+  .item-picker-head .hint{margin:4px 0 0}
+  .item-picker-search{display:flex;gap:10px;align-items:center;padding:0 16px 10px}
+  .item-picker-search input{flex:1 1 auto;min-width:0}
+  #itemPickerCount{flex:0 0 auto;white-space:nowrap;overflow:visible;text-overflow:clip}
+  .item-picker-tabs{flex:0 0 auto;display:flex;align-items:center;gap:6px;flex-wrap:nowrap;overflow-x:auto;padding:0 16px 10px;scrollbar-width:thin}
+  .item-picker-tabs button{
+    flex:0 0 auto;padding:6px 12px;border:1px solid var(--line);border-radius:14px;
+    background:var(--paper);color:var(--ink-soft);font:12px/1.2 inherit;cursor:pointer;letter-spacing:.04em;
+  }
+  .item-picker-tabs button.active{border-color:var(--jade);background:var(--jade);color:#FFFDF7}
+  .item-picker-grid{
+    flex:1 1 auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;
+    min-height:0;overflow:auto;padding:0 16px 16px;overscroll-behavior:contain;
+  }
+  .item-pick-card{
+    display:flex;flex-direction:column;gap:2px;text-align:left;padding:8px 10px;
+    border:1px solid var(--line);border-radius:8px;background:var(--paper);cursor:pointer;
+    font:12px/1.35 inherit;color:var(--ink);transition:border-color .12s,background .12s;
+  }
+  .item-pick-card:hover{border-color:var(--jade-line);background:var(--jade-soft)}
+  .item-pick-card.selected{border-color:var(--jade);background:var(--jade-soft);box-shadow:0 0 0 1px var(--jade-line) inset}
+  .item-pick-card .pick-name{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .item-pick-card .pick-id{font-size:11px;color:var(--ink-mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .item-pick-card .pick-meta{font-size:11px;color:var(--ink-soft);display:flex;justify-content:space-between;gap:6px}
+  .grade-1{color:#7A7165}.grade-2{color:#227454}.grade-3{color:#1E62A8}.grade-4{color:#7B369E}.grade-5{color:#BA5B10}
   .mail-hist-item .meta{color:var(--ink-mute);font-size:11px}
-  @media (max-width:760px){ .mail-grid{grid-template-columns:1fr} }
+  /* 云档管理与修复 */
+  .save-modal-mask{position:fixed;inset:0;z-index:100;display:none;align-items:center;justify-content:center;padding:14px;background:rgba(38,33,28,.36)}
+  .save-modal-mask.open{display:flex}
+  .save-modal{width:min(980px,100%);max-height:calc(100vh - 28px);display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:0 18px 60px rgba(38,33,28,.24)}
+  .save-modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:14px 16px 10px;border-bottom:1px solid var(--line)}
+  .save-modal-head h2{margin:0;font-size:18px;letter-spacing:.08em}
+  .save-modal-head .hint{margin:4px 0 0}
+  .save-modal-body{overflow:auto;padding:12px 16px 16px;overscroll-behavior:contain}
+  .save-modal-body h3{margin:12px 0 5px;font-size:14px;letter-spacing:.06em;color:var(--ink-soft)}
+  .save-quick-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+  .save-quick-grid .field{margin-bottom:0}
+  .save-json-box{margin-top:14px;border-top:1px dashed var(--line);padding-top:10px}
+  .save-json-box summary{cursor:pointer;color:var(--jade);font-size:13px;letter-spacing:.05em;margin-bottom:8px}
+  .save-json-box textarea{width:100%;min-height:220px;resize:vertical;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}
+  .save-history{display:flex;flex-direction:column;gap:8px;max-height:280px;overflow:auto;margin-top:8px}
+  .save-hist-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--paper);font-size:12px;line-height:1.55}
+  .save-hist-main{min-width:0}
+  .save-hist-main .meta{color:var(--ink-mute);font-size:11px}
+  .save-hist-item button{flex:0 0 auto}
+  @media (max-width:760px){
+    .mail-grid{grid-template-columns:1fr}
+    .save-quick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
   @media (max-width:640px){
     h1{font-size:24px} .wrap{padding:18px 12px 46px}
     .card{padding:14px}
     .stats{grid-template-columns:repeat(2,1fr)}
+  }
+</style>
+<style>
+  /* 2026 掌教云篆台重构：宣纸古风 + 1320 宽屏 + 纯本地资源 */
+  :root{
+    --paper:#F4EFE6; --paper-deep:#E9E1D2; --card:#FCF9F2;
+    --jade:#215A4F; --jade-soft:#E3EFEA; --jade-line:#A9C8BE;
+    --gold:#9A6822; --gold-soft:#F4E7C8; --cinnabar:#B34233;
+    --line:#DED4C1; --ink:#2C2824; --ink-soft:#6B6458; --ink-mute:#948B7C;
+    --shadow:0 8px 24px rgba(44,40,36,.07);
+  }
+  html,body{max-width:100%;overflow-x:hidden}
+  .wrap{max-width:1320px;margin:0 auto;padding:18px 20px 42px}
+  header{align-items:center;margin-bottom:12px;gap:12px}
+  h1{font-size:24px}
+  .sub{margin-top:2px}
+  .headright{justify-content:flex-end}
+  .headmeta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--ink-mute)}
+  .key-strip{background:var(--jade-soft);border-color:var(--jade-line);color:var(--jade);white-space:nowrap}
+  .key-strip .dot{background:var(--jade)}
+  #keyCard{padding:12px 14px}
+  #keyCard .hint{margin:6px 0 0}
+  .app-shell{display:none}
+  #overviewCard{padding:12px 14px;margin-bottom:12px}
+  #overviewCard h2{display:flex;justify-content:space-between;align-items:center;margin:0 0 10px;font-size:15px}
+  .stats{grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:0}
+  .stat{padding:10px 8px;background:var(--card);border-radius:8px}
+  .stat-num{font-size:22px;color:var(--jade);line-height:1.2}
+  .stat-label{font-size:11px;white-space:nowrap}
+  .tabs{
+    display:flex;gap:6px;margin:0 0 12px;padding:5px;overflow-x:auto;
+    background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow)
+  }
+  .tab{
+    flex:0 0 auto;padding:8px 14px;border:1px solid transparent;border-radius:7px;
+    background:transparent;color:var(--ink-soft);font-size:13px;letter-spacing:.06em
+  }
+  .tab:hover{color:var(--jade);border-color:var(--jade-line)}
+  .tab.active{background:var(--jade);border-color:var(--jade);color:#FCF9F2}
+  .tab-badge{display:inline-block;margin-left:6px;padding:0 6px;border-radius:9px;background:var(--cinnabar);color:#FCF9F2;font-size:11px;line-height:18px;min-width:18px;text-align:center}
+  .tab-badge[hidden]{display:none}
+  .tab-panel{display:none}
+  .tab-panel.active{display:block}
+  .quickbar{
+    display:flex;gap:8px;align-items:center;flex-wrap:nowrap;padding:10px 12px;margin-bottom:12px;
+    background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow)
+  }
+  .quickbar .qtitle{font-size:13px;color:var(--gold);font-weight:600;white-space:nowrap}
+  .quickbar input{flex:1 1 180px;width:auto;min-width:0}
+  .quickbar button{flex:0 0 auto}
+  .quickbar .result{flex:0 0 210px;max-height:40px;overflow:auto;margin:0;padding:5px 8px;font-size:12px;white-space:pre-line}
+  .quickbar .copybtn{flex:0 0 auto;display:none}
+  .dual{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+  .dual > .card{margin:0}
+  .card{padding:14px 16px}
+  .card h2{font-size:16px}
+  .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+  .toolbar .toolinput{flex:1 1 220px}
+  .toolbar .toolselect{flex:0 0 150px}
+  .tablewrap{max-width:100%;overflow:auto}
+  table{min-width:880px}
+  .patch-list,.mail-hist,.board-list,.feedback-list{max-height:520px;overflow:auto;padding-right:3px}
+  .feedback-card{padding:12px 14px;margin-bottom:10px;background:var(--paper);border:1px solid var(--line);border-radius:8px}
+  .feedback-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+  .feedback-title{font-weight:600;color:var(--jade)}
+  .feedback-meta{font-size:11px;color:var(--ink-mute);line-height:1.6}
+  .feedback-body{margin:6px 0 10px;white-space:pre-wrap;word-break:break-word;color:var(--ink)}
+  .feedback-actions{display:flex;gap:8px;flex-wrap:wrap}
+  .upload-progress{margin-top:10px}
+  .progress-track{height:8px;border-radius:8px;background:var(--paper-deep);overflow:hidden;border:1px solid var(--line)}
+  .progress-fill{height:100%;width:0;background:linear-gradient(90deg,var(--jade),var(--gold));transition:width .15s}
+  .progress-text{font-size:11px;color:var(--ink-soft);margin-top:4px}
+  textarea{
+    width:100%;min-height:72px;resize:vertical;padding:9px 11px;border:1px solid var(--line);
+    border-radius:6px;background:var(--paper);color:var(--ink);font:13px/1.55 inherit;outline:none
+  }
+  textarea:focus{border-color:var(--jade);box-shadow:0 0 0 2px var(--jade-soft)}
+  .mail-item-row{display:grid;grid-template-columns:minmax(0,1.5fr) 76px auto;gap:8px;align-items:center}
+  .mail-item-row input{padding:7px 9px}
+  .mail-item-hint{font-size:11px}
+  .form-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+  .board-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+  .board-tools select{flex:0 0 150px}
+  .board-table td:nth-child(2){font-weight:600;color:var(--jade)}
+  @media (max-width:980px){
+    .dual{grid-template-columns:1fr}
+    .quickbar{flex-wrap:wrap}
+    .quickbar input{flex:1 1 220px}
+    .quickbar .result{flex:1 1 100%;max-height:none}
+  }
+  @media (max-width:640px){
+    .wrap{padding:14px 10px 34px}
+    h1{font-size:21px}
+    header{align-items:flex-start}
+    .headright{width:100%;justify-content:flex-start}
+    .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .tab{padding:8px 10px}
+    .quickbar input{flex:1 1 100%}
+    .mail-item-row{grid-template-columns:minmax(0,1fr) 66px auto}
+    .mail-item-hint{grid-column:1 / -1}
   }
 </style>
 </head>
@@ -137,11 +303,15 @@
   <header>
     <div>
       <h1>玉简问道<span class="seal">掌教云篆台</span></h1>
-      <div class="sub">仙籍发放 · 云篆总览 · 天道演化</div>
+      <div class="sub">仙籍发放 · 云篆总览 · 天道演化 · 仙盟传书</div>
     </div>
     <div class="headright">
+      <div class="headmeta">
+        <span id="keyState">尚未验证掌教密钥</span>
+        <span>·</span>
+        <span id="lastRefresh">最后刷新：—</span>
+      </div>
       <button class="key-strip" id="keyStrip"><span class="dot"></span>密钥有效 · 切换密钥</button>
-      <div class="state" id="keyState">尚未验证掌教密钥</div>
     </div>
   </header>
 
@@ -151,118 +321,271 @@
       <button class="btn-jade" id="verifyBtn">验证进入</button>
       <button class="btn-line" id="clearBtn">清除密钥</button>
     </div>
-    <div class="hint" style="margin:8px 0 0">密钥仅保存在本浏览器 sessionStorage，用于请求头 X-Admin-Key；关闭标签页即失效。</div>
+    <div class="hint" style="margin:6px 0 0">密钥仅保存在本浏览器 sessionStorage，用于请求头 X-Admin-Key；关闭标签页即失效。</div>
   </section>
 
-  <section class="card" id="overviewCard" style="display:none">
-    <h2>宗门概览</h2>
-    <div class="stats">
-      <div class="stat"><div class="stat-num" id="statTotal">—</div><div class="stat-label">总仙籍数</div></div>
-      <div class="stat"><div class="stat-num" id="statSave">—</div><div class="stat-label">已有云档数</div></div>
-      <div class="stat"><div class="stat-num" id="statActive">—</div><div class="stat-label">近 24 小时活跃</div></div>
-      <div class="stat"><div class="stat-num" id="statOnline">—</div><div class="stat-label">当前在线</div></div>
-      <div class="stat"><div class="stat-num" id="statPatch">—</div><div class="stat-label">天道补丁卷数</div></div>
-    </div>
-  </section>
-
-  <div class="grid">
-    <section class="card">
-      <h2>新立仙籍（发放账号）</h2>
-      <p class="hint">内测期间关闭自助注册与游客建号，请由掌教在此发放道号与初始密令。</p>
-      <div class="field"><label>道号（2~16 字）</label><input id="newUsername" type="text" maxlength="16" placeholder="如：青云子"></div>
-      <div class="field"><label>初始密令（至少 6 位）</label><input id="newPassword" type="text" maxlength="72" placeholder="交给玩家的初始密令"></div>
-      <div class="row">
-        <button class="btn-jade" id="createBtn">生成账号</button>
-      </div>
-      <div class="result" id="createResult"></div>
-      <div class="row" id="copyRow" style="margin-top:10px;display:none">
-        <button class="btn-line btn-mini" id="copyBtn" style="flex:0 0 auto">复制「道号 / 密令」</button>
+  <div class="app-shell" id="appShell">
+    <section class="card" id="overviewCard">
+      <h2><span>宗门概览</span><span class="muted" style="font-size:11px">天道卷数取自发布清单</span></h2>
+      <div class="stats">
+        <div class="stat"><div class="stat-num" id="statTotal">—</div><div class="stat-label">总仙籍数</div></div>
+        <div class="stat"><div class="stat-num" id="statSave">—</div><div class="stat-label">已有云档</div></div>
+        <div class="stat"><div class="stat-num" id="statActive">—</div><div class="stat-label">近 24 小时活跃</div></div>
+        <div class="stat"><div class="stat-num" id="statOnline">—</div><div class="stat-label">当前在线</div></div>
+        <div class="stat"><div class="stat-num" id="statPatch">—</div><div class="stat-label">天道补丁卷数</div></div>
       </div>
     </section>
 
-    <section class="card">
-      <h2>天道演化（热更发版）</h2>
-      <p class="hint">选择 .pck，填写版本号与说明；服务端自动计算 SHA256 并更新 manifest。</p>
-      <div class="field"><label>灵纹补丁（.pck）</label><input id="pckFile" type="file" accept=".pck"></div>
-      <div class="row">
-        <div class="field" style="flex:1 1 120px"><label>版本号 patch_rev</label><input id="patchRev" type="number" min="1" step="1" placeholder="1"></div>
-        <div class="field" style="flex:2 1 200px"><label>更新说明 notes</label><input id="patchNotes" type="text" maxlength="500" placeholder="如：新增坊市界面"></div>
+    <nav class="tabs" id="tabBar">
+      <button class="tab active" data-tab="users">仙籍名录</button>
+      <button class="tab" data-tab="patch">天道演化</button>
+      <button class="tab" data-tab="mail">仙盟传书</button>
+      <button class="tab" data-tab="board">天道榜巡查</button>
+      <button class="tab" data-tab="feedback">问题反馈<span class="tab-badge" id="feedbackBadge" hidden>0</span></button>
+    </nav>
+
+    <section class="tab-panel active" id="tabUsers">
+      <div class="quickbar">
+        <span class="qtitle">新立仙籍</span>
+        <input id="newUsername" type="text" maxlength="16" placeholder="道号 2~16 字">
+        <input id="newPassword" type="text" maxlength="72" placeholder="初始密令 ≥6 位">
+        <button class="btn-jade" id="createBtn">生成账号</button>
+        <button class="btn-line btn-mini copybtn" id="copyBtn">复制道号 / 密令</button>
+        <div class="result" id="createResult"></div>
       </div>
-      <div class="row">
-        <button class="btn-gold" id="publishBtn">发布灵纹补丁</button>
+
+      <section class="card tablecard">
+        <div class="tabletools">
+          <div>
+            <h2>仙籍名录与云篆总览</h2>
+            <p class="hint" style="margin-bottom:0">联表 users 与 cloud_saves，展示所有已发放账号。</p>
+          </div>
+          <button class="btn-line btn-mini" id="refreshBtn">刷新名录</button>
+        </div>
+        <div class="toolbar">
+          <input class="toolinput" id="userSearch" type="text" placeholder="按道号关键字过滤…">
+          <select class="toolselect" id="userSort">
+            <option value="sync">最近同步</option>
+            <option value="realm">境界最高</option>
+            <option value="stones">灵石最多</option>
+            <option value="tower">镇魔塔层数</option>
+          </select>
+          <select class="toolselect" id="userOnline">
+            <option value="all">全部状态</option>
+            <option value="online">仅在线</option>
+            <option value="offline">仅离线</option>
+          </select>
+        </div>
+        <div class="tablewrap">
+          <table>
+            <thead>
+              <tr>
+                <th>UID</th><th>道号</th><th>创建时间</th><th>状态</th><th>云篆版本</th>
+                <th>当前境界</th><th>灵石</th><th>镇魔塔</th><th>累计修行</th><th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="userRows">
+              <tr><td colspan="10" class="muted">请先验证掌教密钥。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="state" id="listState"></div>
+      </section>
+    </section>
+
+    <section class="tab-panel" id="tabPatch">
+      <div class="dual">
+        <section class="card">
+          <h2>天道演化（热更发版）</h2>
+          <p class="hint">选择 .pck，填写版本号与说明；服务端自动计算 SHA256 并更新 manifest。</p>
+          <div class="field" style="max-width:200px"><label>版本号 patch_rev</label><input id="patchRev" type="number" min="1" step="1" placeholder="自动填最新卷+1"></div>
+          <div class="field"><label>灵纹补丁（.pck）</label><input id="pckFile" type="file" accept=".pck"></div>
+          <div class="field"><label>更新说明 notes</label><textarea id="patchNotes" rows="4" maxlength="500" placeholder="支持多行输入，例如：&#10;1. 修复行囊部分物品无法出售&#10;2. 优化离线收益弹窗逻辑"></textarea></div>
+          <button class="btn-gold" id="publishBtn">发布灵纹补丁</button>
+          <div class="upload-progress">
+            <div class="progress-track"><div class="progress-fill" id="uploadFill"></div></div>
+            <div class="progress-text" id="progressText">等待上传…</div>
+          </div>
+          <div class="result" id="publishResult"></div>
+        </section>
+        <section class="card">
+          <h2>补丁历史</h2>
+          <p class="hint">按卷号倒序展示；撤回前请二次确认。</p>
+          <div class="patch-list" id="patchList"><div class="muted">暂无补丁。</div></div>
+        </section>
       </div>
-      <div class="result" id="publishResult"></div>
-      <div class="patch-hist">
-        <h3>补丁历史</h3>
-        <div id="patchList"><div class="muted">暂无补丁。</div></div>
+      <section class="card" style="margin-top:14px">
+        <h2>整包发版（Android APK）</h2>
+        <p class="hint">整包优先于热更卷；玩家下载后直接覆盖安装，本机与云端玉简进度保留。</p>
+        <div class="dual">
+          <div>
+            <div class="field"><label>安装包（.apk）</label><input id="apkFile" type="file" accept=".apk"></div>
+            <div class="field" style="max-width:200px"><label>版本号</label><input id="apkVersion" type="text" maxlength="20" placeholder="如：1.0.3"></div>
+            <div class="field"><label>更新说明 notes</label><textarea id="apkNotes" rows="4" maxlength="500" placeholder="支持多行输入，例如：&#10;1. 新增整包更新检测&#10;2. 优化下载覆盖安装引导"></textarea></div>
+            <label class="hint" style="display:flex;gap:8px;align-items:center;margin:8px 0">
+              <input id="apkForce" type="checkbox" style="width:auto"> 强制更新（旧底包必须升级）
+            </label>
+            <button class="btn-gold" id="publishApkBtn">发布整包</button>
+            <div class="upload-progress">
+              <div class="progress-track"><div class="progress-fill" id="apkUploadFill"></div></div>
+              <div class="progress-text" id="apkProgressText">等待上传…</div>
+            </div>
+            <div class="result" id="apkPublishResult"></div>
+          </div>
+          <div>
+            <h3 style="font-size:14px;margin:0 0 8px;color:var(--gold)">当前线上整包</h3>
+            <div id="apkCurrent"><div class="muted">暂无整包发布。</div></div>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <section class="tab-panel" id="tabMail">
+      <section class="card">
+        <div class="tabletools">
+          <div>
+            <h2>仙盟传书（下发物资）</h2>
+            <p class="hint" style="margin-bottom:0">可发给全服同道或指定道号；领取由服务端事务保证每人仅一次。</p>
+          </div>
+          <button class="btn-line btn-mini" id="refreshMailBtn">刷新传书</button>
+        </div>
+        <div class="dual">
+          <div>
+            <div class="field"><label>收件对象</label><select id="mailTarget"></select></div>
+            <div class="field"><label>标题（1~60 字）</label><input id="mailTitle" type="text" maxlength="60" placeholder="如：宗门新礼"></div>
+            <div class="field"><label>正文</label><textarea id="mailBody" placeholder="简要说明，可多行…"></textarea></div>
+            <div class="row">
+              <div class="field" style="flex:1"><label>灵石</label><input id="mailStones" type="number" min="0" step="1" value="0"></div>
+              <div class="field" style="flex:1"><label>仙盟贡献</label><input id="mailPoints" type="number" min="0" step="1" value="0"></div>
+              <div class="field" style="flex:1"><label>有效期（天，0 永久）</label><input id="mailExpireDays" type="number" min="0" max="3650" step="1" value="7"></div>
+            </div>
+            <h3>随信物品</h3>
+            <div class="mail-picker-trigger">
+              <input id="mailItemSearchTrigger" type="text" readonly placeholder="点击选择物品：支持中文名或物品 ID 搜索">
+              <button class="btn-line btn-mini" id="addMailItemBtn" type="button">＋ 选择物品</button>
+            </div>
+            <div class="mail-items" id="mailItems"></div>
+            <div class="form-actions">
+              <button class="btn-line btn-mini" id="clearMailItemsBtn" type="button">清空物品</button>
+              <span class="mail-item-hint" id="mailItemCountHint">尚未选择物品</span>
+            </div>
+            <div class="form-actions">
+              <button class="btn-jade" id="sendMailBtn">发出传书</button>
+              <span class="state" id="mailState"></span>
+            </div>
+          </div>
+          <div>
+            <h3>已发传书</h3>
+            <div class="mail-hist" id="mailHistory"><div class="muted">请先验证掌教密钥。</div></div>
+          </div>
+        </div>
+      </section>
+      <div class="item-picker-mask" id="itemPickerMask" hidden>
+        <div class="item-picker" role="dialog" aria-modal="true" aria-label="选择传书物品">
+          <div class="item-picker-head">
+            <div>
+              <h3>选择随信物品</h3>
+              <p class="hint">支持中文名 / 物品 ID 搜索；点击卡片加入传书。</p>
+            </div>
+            <button class="btn-line btn-mini" id="itemPickerCloseBtn" type="button">完成</button>
+          </div>
+          <div class="item-picker-search">
+            <input id="itemPickerSearch" type="text" placeholder="搜索中文名或物品 ID…">
+            <span class="mail-item-hint" id="itemPickerCount"></span>
+          </div>
+          <div class="item-picker-tabs" id="itemPickerTabs"></div>
+          <div class="item-picker-grid" id="itemPickerGrid"></div>
+        </div>
       </div>
+    </section>
+
+    <section class="tab-panel" id="tabBoard">
+      <section class="card">
+        <h2>天道榜巡查</h2>
+        <p class="hint">榜单接口需玩家 JWT，管理页在 X-Admin-Key 保护下用仙籍总表做等价只读巡查，不改动鉴权边界。</p>
+        <div class="board-tools">
+          <select id="boardType">
+            <option value="realm">境界榜</option>
+            <option value="tower">镇魔塔榜</option>
+            <option value="stones">灵石榜</option>
+          </select>
+          <button class="btn-line btn-mini" id="refreshBoardBtn">重新排榜</button>
+          <span class="state" id="boardState"></span>
+        </div>
+        <div class="tablewrap">
+          <table class="board-table">
+            <thead><tr><th>名次</th><th>道号</th><th>UID</th><th>境界</th><th>镇魔塔</th><th>灵石</th><th>云篆版本</th></tr></thead>
+            <tbody id="boardRows"><tr><td colspan="7" class="muted">请先验证掌教密钥。</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <section class="tab-panel" id="tabFeedback">
+      <section class="card">
+        <div class="tabletools">
+          <div>
+            <h2>问题反馈</h2>
+            <p class="hint" style="margin-bottom:0">汇总道友呈报的异常、建议与其他来函。</p>
+          </div>
+          <button class="btn-line btn-mini" id="refreshFeedbackBtn">刷新反馈</button>
+        </div>
+        <div class="toolbar">
+          <select class="toolselect" id="feedbackStatus">
+            <option value="all">全部状态</option>
+            <option value="open">待处理</option>
+            <option value="resolved">已处理</option>
+          </select>
+          <span class="state" id="feedbackState"></span>
+        </div>
+        <div class="feedback-list" id="feedbackList"><div class="muted">请先验证掌教密钥。</div></div>
+      </section>
     </section>
   </div>
 
-  <section class="card tablecard">
-    <div class="tabletools">
-      <div>
-        <h2>仙籍名录与云篆总览</h2>
-        <p class="hint" style="margin-bottom:0">联表 users 与 cloud_saves，展示所有已发放账号。</p>
-      </div>
-      <button class="btn-line btn-mini" id="refreshBtn">刷新名录</button>
-    </div>
-    <div class="tabletools">
-      <input class="toolinput" id="userSearch" type="text" placeholder="按道号关键字过滤…">
-      <select class="toolselect" id="userSort">
-        <option value="sync">最近同步</option>
-        <option value="realm">境界最高</option>
-        <option value="stones">灵石最多</option>
-        <option value="tower">镇魔塔层数</option>
-      </select>
-    </div>
-    <div class="tablewrap">
-      <table>
-        <thead>
-          <tr>
-            <th>UID</th><th>道号</th><th>创建时间</th><th>状态</th><th>云篆版本</th>
-            <th>当前境界</th><th>灵石</th><th>镇魔塔</th><th>累计修行</th><th>操作</th>
-          </tr>
-        </thead>
-        <tbody id="userRows">
-          <tr><td colspan="10" class="muted">请先验证掌教密钥。</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <div class="state" id="listState"></div>
-  </section>
-
-  <section class="card" id="mailCard" style="margin-top:16px">
-    <div class="tabletools">
-      <div>
-        <h2>仙盟传书（下发物资）</h2>
-        <p class="hint" style="margin-bottom:0">可发给全服同道或指定道号；领取由服务端事务保证每人仅一次。</p>
-      </div>
-      <button class="btn-line btn-mini" id="refreshMailBtn">刷新传书</button>
-    </div>
-    <div class="mail-grid">
-      <div>
-        <div class="field"><label>收件对象</label><select id="mailTarget"></select></div>
-        <div class="field"><label>标题（1~60 字）</label><input id="mailTitle" type="text" maxlength="60" placeholder="如：宗门新礼"></div>
-        <div class="field"><label>正文</label><input id="mailBody" type="text" placeholder="简要说明"></div>
-      </div>
-      <div>
-        <div class="row">
-          <div class="field" style="flex:1"><label>灵石</label><input id="mailStones" type="number" min="0" step="1" value="0"></div>
-          <div class="field" style="flex:1"><label>有效期（天，0 永久）</label><input id="mailExpireDays" type="number" min="0" max="3650" step="1" value="7"></div>
+  <div class="save-modal-mask" id="saveModalMask">
+    <div class="save-modal" role="dialog" aria-modal="true" aria-label="云档管理与修复">
+      <div class="save-modal-head">
+        <div>
+          <h2>云档管理与修复</h2>
+          <p class="hint" id="saveModalSub">选择仙籍后读取云端玉简。</p>
         </div>
-        <h3>随信物品</h3>
-        <datalist id="jade-item-catalog"></datalist>
-        <div class="mail-items" id="mailItems"></div>
-        <button class="btn-line btn-mini" id="addMailItemBtn" type="button">＋ 添加物品</button>
+        <button class="btn-line btn-mini" id="saveModalCloseBtn" type="button">收起</button>
+      </div>
+      <div class="save-modal-body">
+        <h3>快捷修正</h3>
+        <p class="hint">修改后写入存档 JSON，并自动校准外层摘要；保存版本严格 +1。</p>
+        <div class="save-quick-grid">
+          <div class="field"><label>境界（31 档）</label><select id="saveRealmOrder"></select></div>
+          <div class="field"><label>当前修为</label><input id="saveCultivation" type="number" min="0" step="1"></div>
+          <div class="field"><label>灵石</label><input id="saveStones" type="text" placeholder="如 125000 或 12.5万"></div>
+          <div class="field"><label>仙盟贡献</label><input id="saveAlliance" type="number" min="0" step="1"></div>
+          <div class="field"><label>镇魔塔最高层</label><input id="saveTower" type="number" min="0" step="1"></div>
+          <div class="field"><label>累计修行秒数</label><input id="savePlay" type="number" min="0" step="1"></div>
+        </div>
+        <div class="form-actions">
+          <button class="btn-jade btn-mini" id="saveQuickBtn" type="button">写入快捷修正</button>
+          <span class="state" id="saveState"></span>
+        </div>
+
+        <details class="save-json-box">
+          <summary>完整云档 JSON（可展开查看 / 编辑 / 导入）</summary>
+          <textarea id="saveJson" spellcheck="false" placeholder="完整 save_data.json 内容"></textarea>
+          <div class="form-actions">
+            <label class="btn-line btn-mini" style="display:inline-flex;align-items:center;cursor:pointer">
+              导入本地 save_data.json
+              <input id="saveFileInput" type="file" accept=".json,application/json" style="display:none">
+            </label>
+            <button class="btn-gold btn-mini" id="saveJsonBtn" type="button">写入完整 JSON</button>
+          </div>
+        </details>
+
+        <h3>历史快照</h3>
+        <p class="hint">每次覆盖前自动留存旧档，最多 15 条；回滚会先备份当前档，再将版本 +1。</p>
+        <div class="save-history" id="saveHistory"><div class="muted">尚未读取。</div></div>
       </div>
     </div>
-    <div class="row" style="margin-top:12px">
-      <button class="btn-jade" id="sendMailBtn">发出传书</button>
-      <span class="state" id="mailState"></span>
-    </div>
-    <div class="mail-hist" id="mailHistory"><div class="muted">请先验证掌教密钥。</div></div>
-  </section>
+  </div>
 
   <footer>玉简问道 · 内测管理后台 · 无外部依赖</footer>
 </div>
@@ -274,11 +597,164 @@
   let adminKey = sessionStorage.getItem(KEY_STORE) || "";
   let lastCreated = null;
   let allUsers = [];
+  let overviewLatestRev = 0;
+  let patchRevTouched = false;
+  let activeTab = sessionStorage.getItem("jade_admin_tab") || "users";
+  const FEEDBACK_CATEGORY = {bug: "异常反馈", suggestion: "玩法建议", other: "其他"};
+  const REALM_NAMES = [
+    "炼气一层","炼气二层","炼气三层","炼气四层","炼气五层","炼气六层",
+    "炼气七层","炼气八层","炼气九层","筑基初期","筑基中期","筑基后期",
+    "金丹初期","金丹中期","金丹后期","元婴初期","元婴中期","元婴后期",
+    "化神初期","化神中期","化神后期","炼虚初期","炼虚中期","炼虚后期",
+    "合体初期","合体中期","合体后期","大乘初期","大乘中期","大乘后期",
+    "真仙圆满"
+  ];
+  const SAVE_BACKUP_REASON = {
+    overwrite: "自动覆盖前备份",
+    force_overwrite: "强制覆盖前备份",
+    admin_update: "管理员修正前备份",
+    before_rollback: "回滚前备份"
+  };
+  let feedbackBusy = false;
+  let saveEditorUid = 0;
+  let saveEditorUsername = "";
+  let saveEditorBusy = false;
+  let saveRealmOptions = [];
   const $ = (id) => document.getElementById(id);
 
   // 静态只读物品目录：由 core/autoloads/DataRegistry.gd 的 ITEM_DEFS 提取，
-  // 仅保留 id/name/category_label，排除纯货币灵石本身；单文件内嵌，无外部请求。
-  const JADE_ITEM_CATALOG = [{"id":"item_qingye","name":"青叶草","category_label":"材料"},{"id":"item_ninglu","name":"凝露花","category_label":"材料"},{"id":"item_qingling_wood","name":"青灵木","category_label":"材料"},{"id":"item_crude_iron","name":"粗玄铁","category_label":"材料"},{"id":"item_beast_core","name":"妖兽内丹","category_label":"材料"},{"id":"item_qi_pill","name":"聚气丹","category_label":"消耗品"},{"id":"item_heal_powder","name":"回春散","category_label":"消耗品"},{"id":"item_foundation_pill","name":"筑基丹","category_label":"消耗品"},{"id":"item_earth_talisman","name":"厚土护身符","category_label":"消耗品"},{"id":"equip_iron_sword","name":"玄铁飞剑","category_label":"装备"},{"id":"equip_iron_robe","name":"玄铁法袍","category_label":"装备"},{"id":"seed_qingye","name":"青叶草灵种","category_label":"材料"},{"id":"seed_ninglu","name":"凝露花灵种","category_label":"材料"},{"id":"seed_spirit_berry","name":"赤阳灵果种","category_label":"材料"},{"id":"item_spirit_berry","name":"赤阳灵果","category_label":"消耗品"},{"id":"item_ziyun","name":"紫云芝","category_label":"材料"},{"id":"item_chiyan","name":"赤焰草","category_label":"材料"},{"id":"item_ironwood","name":"铁心木","category_label":"材料"},{"id":"item_thunderwood","name":"雷击沉香木","category_label":"材料"},{"id":"item_mithril","name":"秘银矿","category_label":"材料"},{"id":"item_redgold","name":"赤铜精金","category_label":"材料"},{"id":"item_demon_essence","name":"妖将精魄","category_label":"材料"},{"id":"seed_ziyun","name":"紫云芝灵种","category_label":"材料"},{"id":"seed_chiyan","name":"赤焰草灵种","category_label":"材料"},{"id":"item_peiyuan_pill","name":"筑基培元丹","category_label":"消耗品"},{"id":"item_big_heal","name":"大回春丹","category_label":"消耗品"},{"id":"item_jindan_pill","name":"结金丹","category_label":"消耗品"},{"id":"item_turtle_talisman","name":"玄龟盾符","category_label":"消耗品"},{"id":"item_thunder_talisman","name":"引雷攻伐符","category_label":"消耗品"},{"id":"equip_mithril_sword","name":"秘银流光剑","category_label":"装备"},{"id":"equip_mithril_armor","name":"玄龟秘银甲","category_label":"装备"},{"id":"equip_redgold_sword","name":"赤金破军剑","category_label":"装备"},{"id":"equip_redgold_robe","name":"流火金丝袍","category_label":"装备"},{"id":"item_hansui","name":"寒髓草","category_label":"材料"},{"id":"item_xinghui","name":"星辉灵芝","category_label":"材料"},{"id":"item_icewood","name":"万年玄冰木","category_label":"材料"},{"id":"item_starwood","name":"星纹梧桐木","category_label":"材料"},{"id":"item_stariron","name":"星辰陨铁","category_label":"材料"},{"id":"item_primordial_crystal","name":"太初灵晶","category_label":"材料"},{"id":"item_star_core","name":"星辰核心","category_label":"材料"},{"id":"item_ancient_soul","name":"上古残魂","category_label":"材料"},{"id":"item_gold_pill","name":"三转金丹","category_label":"消耗品"},{"id":"item_heart_pill","name":"九转护心丹","category_label":"消耗品"},{"id":"item_nascent_pill","name":"化婴丹","category_label":"消耗品"},{"id":"item_taiji_talisman","name":"太极金光符","category_label":"消耗品"},{"id":"item_zixiao_talisman","name":"紫霄神雷符","category_label":"消耗品"},{"id":"equip_star_sword","name":"星陨流光剑","category_label":"装备"},{"id":"equip_ice_armor","name":"玄冰星辰甲","category_label":"装备"},{"id":"equip_primordial_sword","name":"太初斩星剑","category_label":"装备"},{"id":"equip_primordial_robe","name":"太初星袍","category_label":"装备"},{"id":"seed_hansui","name":"寒髓草灵种","category_label":"材料"},{"id":"seed_xinghui","name":"星辉灵芝种","category_label":"材料"},{"id":"seed_jiuye","name":"九叶仙芝种","category_label":"材料"},{"id":"seed_biyu","name":"碧玉灵参种","category_label":"材料"},{"id":"seed_longxue","name":"龙血草灵种","category_label":"材料"},{"id":"seed_taiyi","name":"太乙青莲种","category_label":"材料"},{"id":"seed_hundun","name":"混沌道花种","category_label":"材料"},{"id":"seed_hongmeng","name":"鸿蒙不死药种","category_label":"材料"},{"id":"item_jiuye","name":"九叶仙芝","category_label":"材料"},{"id":"item_fusang","name":"扶桑神木","category_label":"材料"},{"id":"item_taixu_gold","name":"太虚仙金","category_label":"材料"},{"id":"item_thunder_essence","name":"太虚雷精","category_label":"材料"},{"id":"item_dragon_scale","name":"真龙残鳞","category_label":"材料"},{"id":"item_yuanying_pill","name":"元婴培神丹","category_label":"消耗品"},{"id":"item_revive_pill","name":"九转还魂丹","category_label":"消耗品"},{"id":"item_ascension_pill","name":"渡劫飞升丹","category_label":"消耗品"},{"id":"item_taixu_shield","name":"太虚金光符","category_label":"消耗品"},{"id":"item_taixu_thunder","name":"太虚天雷符","category_label":"消耗品"},{"id":"equip_taixu_sword","name":"太虚斩道剑","category_label":"装备"},{"id":"equip_taixu_robe","name":"太虚混元仙袍","category_label":"装备"},{"id":"item_spirit_dew","name":"聚灵甘露","category_label":"消耗品"},{"id":"item_crimson_fruit","name":"百年朱果","category_label":"消耗品"},{"id":"item_biyu_shen","name":"碧玉灵参","category_label":"材料"},{"id":"item_chiyan_wutong","name":"赤焰梧桐","category_label":"材料"},{"id":"item_hanyu","name":"寒玉髓矿","category_label":"材料"},{"id":"item_longxue","name":"龙血草","category_label":"材料"},{"id":"item_jianmu","name":"建木灵枝","category_label":"材料"},{"id":"item_jiuyou_crystal","name":"九幽玄晶","category_label":"材料"},{"id":"item_huashen_pill","name":"化神培元丹","category_label":"消耗品"},{"id":"item_trib_huashen","name":"化神丹","category_label":"消耗品"},{"id":"item_huashen_note","name":"幽冥残卷","category_label":"材料"},{"id":"equip_jiuyou_sword","name":"九幽斩仙剑","category_label":"装备"},{"id":"equip_mingyuan_armor","name":"冥渊玄晶甲","category_label":"装备"},{"id":"item_xuanbing_talisman","name":"玄冰护体符","category_label":"消耗品"},{"id":"item_jiuyou_ward","name":"九幽镇魂符","category_label":"消耗品"},{"id":"item_taiyi_lian","name":"太乙青莲","category_label":"材料"},{"id":"item_xingchen_sang","name":"星辰神桑","category_label":"材料"},{"id":"item_xingyun_iron","name":"星陨神铁","category_label":"材料"},{"id":"item_lianxu_pill","name":"炼虚归真丹","category_label":"消耗品"},{"id":"item_trib_lianxu","name":"炼虚丹","category_label":"消耗品"},{"id":"equip_xinghe_sword","name":"星河破虚剑","category_label":"装备"},{"id":"equip_xingchen_robe","name":"星辰道袍","category_label":"装备"},{"id":"item_xingyun_ward","name":"星陨灭魔符","category_label":"消耗品"},{"id":"item_hundun_flower","name":"混沌道花","category_label":"材料"},{"id":"item_hundun_vine","name":"混沌青藤木","category_label":"材料"},{"id":"item_hundun_stone","name":"混沌母气石","category_label":"材料"},{"id":"item_heti_pill","name":"合体混元丹","category_label":"消耗品"},{"id":"item_trib_heti","name":"合体丹","category_label":"消耗品"},{"id":"equip_hundun_axe","name":"混沌开天斧","category_label":"装备"},{"id":"equip_hunyuan_robe","name":"混元宝衣","category_label":"装备"},{"id":"item_hundun_ward","name":"混沌金刚符","category_label":"消耗品"},{"id":"item_hongmeng_herb","name":"鸿蒙不死药","category_label":"材料"},{"id":"item_worldtree","name":"世界树心木","category_label":"材料"},{"id":"item_hongmeng_gold","name":"鸿蒙紫金","category_label":"材料"},{"id":"item_dacheng_pill","name":"大乘造化丹","category_label":"消耗品"},{"id":"item_trib_dacheng","name":"大乘丹","category_label":"消耗品"},{"id":"equip_hongmeng_sword","name":"鸿蒙诛仙剑","category_label":"装备"},{"id":"equip_zaohua_robe","name":"造化仙衣","category_label":"装备"},{"id":"item_hongmeng_thunder","name":"鸿蒙紫霄神雷符","category_label":"消耗品"},{"id":"item_qingxin_pill","name":"护道清心丹","category_label":"消耗品"},{"id":"item_jiuzhuan_pill","name":"九转回元丹","category_label":"消耗品"}];
+  // 含 id/name/category/grade，排除迁移别名灵潭清露与单独成栏的灵石；单文件内嵌，无外部请求。
+  const JADE_ITEM_CATALOG = [
+    {"id":"item_heal_powder","name":"回春散","category":"丹药","grade":1,"grade_name":"凡阶"},
+    {"id":"item_foundation_pill","name":"筑基丹","category":"丹药","grade":1,"grade_name":"凡阶"},
+    {"id":"item_qi_pill","name":"聚气丹","category":"丹药","grade":1,"grade_name":"凡阶"},
+    {"id":"item_spirit_berry","name":"赤阳灵果","category":"丹药","grade":1,"grade_name":"凡阶"},
+    {"id":"item_big_heal","name":"大回春丹","category":"丹药","grade":2,"grade_name":"灵阶"},
+    {"id":"item_peiyuan_pill","name":"筑基培元丹","category":"丹药","grade":2,"grade_name":"灵阶"},
+    {"id":"item_jindan_pill","name":"结金丹","category":"丹药","grade":2,"grade_name":"灵阶"},
+    {"id":"item_gold_pill","name":"三转金丹","category":"丹药","grade":3,"grade_name":"玄阶"},
+    {"id":"item_heart_pill","name":"九转护心丹","category":"丹药","grade":3,"grade_name":"玄阶"},
+    {"id":"item_yuanying_pill","name":"元婴培神丹","category":"丹药","grade":3,"grade_name":"玄阶"},
+    {"id":"item_nascent_pill","name":"化婴丹","category":"丹药","grade":3,"grade_name":"玄阶"},
+    {"id":"item_qingxin_pill","name":"护道清心丹","category":"丹药","grade":3,"grade_name":"玄阶"},
+    {"id":"item_spirit_nectar","name":"聚灵甘露","category":"丹药","grade":3,"grade_name":"玄阶"},
+    {"id":"item_jiuzhuan_pill","name":"九转回元丹","category":"丹药","grade":4,"grade_name":"仙阶"},
+    {"id":"item_revive_pill","name":"九转还魂丹","category":"丹药","grade":4,"grade_name":"仙阶"},
+    {"id":"item_trib_huashen","name":"化神丹","category":"丹药","grade":4,"grade_name":"仙阶"},
+    {"id":"item_huashen_pill","name":"化神培元丹","category":"丹药","grade":4,"grade_name":"仙阶"},
+    {"id":"item_taiyi_heal","name":"太乙回春丹","category":"丹药","grade":4,"grade_name":"仙阶"},
+    {"id":"item_trib_lianxu","name":"炼虚丹","category":"丹药","grade":4,"grade_name":"仙阶"},
+    {"id":"item_lianxu_pill","name":"炼虚归真丹","category":"丹药","grade":4,"grade_name":"仙阶"},
+    {"id":"item_trib_heti","name":"合体丹","category":"丹药","grade":5,"grade_name":"神阶"},
+    {"id":"item_heti_pill","name":"合体混元丹","category":"丹药","grade":5,"grade_name":"神阶"},
+    {"id":"item_trib_dacheng","name":"大乘丹","category":"丹药","grade":5,"grade_name":"神阶"},
+    {"id":"item_dacheng_pill","name":"大乘造化丹","category":"丹药","grade":5,"grade_name":"神阶"},
+    {"id":"item_hundun_heal","name":"混沌生肌丹","category":"丹药","grade":5,"grade_name":"神阶"},
+    {"id":"item_ascension_pill","name":"渡劫飞升丹","category":"丹药","grade":5,"grade_name":"神阶"},
+    {"id":"item_crimson_fruit","name":"百年朱果","category":"丹药","grade":5,"grade_name":"神阶"},
+    {"id":"item_hongmeng_heal","name":"鸿蒙造化生生丹","category":"丹药","grade":5,"grade_name":"神阶"},
+    {"id":"equip_iron_robe","name":"玄铁法袍","category":"法宝装备","grade":1,"grade_name":"凡阶"},
+    {"id":"equip_iron_sword","name":"玄铁飞剑","category":"法宝装备","grade":1,"grade_name":"凡阶"},
+    {"id":"equip_cuiyun_robe","name":"翠云道袍","category":"法宝装备","grade":1,"grade_name":"凡阶"},
+    {"id":"equip_qinggang_sword","name":"青罡灵剑","category":"法宝装备","grade":1,"grade_name":"凡阶"},
+    {"id":"equip_redgold_robe","name":"流火金丝袍","category":"法宝装备","grade":2,"grade_name":"灵阶"},
+    {"id":"equip_mithril_armor","name":"玄龟秘银甲","category":"法宝装备","grade":2,"grade_name":"灵阶"},
+    {"id":"equip_mithril_sword","name":"秘银流光剑","category":"法宝装备","grade":2,"grade_name":"灵阶"},
+    {"id":"equip_redgold_sword","name":"赤金破军剑","category":"法宝装备","grade":2,"grade_name":"灵阶"},
+    {"id":"equip_primordial_sword","name":"太初斩星剑","category":"法宝装备","grade":3,"grade_name":"玄阶"},
+    {"id":"equip_primordial_robe","name":"太初星袍","category":"法宝装备","grade":3,"grade_name":"玄阶"},
+    {"id":"equip_taixu_sword","name":"太虚斩道剑","category":"法宝装备","grade":3,"grade_name":"玄阶"},
+    {"id":"equip_taixu_robe","name":"太虚混元仙袍","category":"法宝装备","grade":3,"grade_name":"玄阶"},
+    {"id":"equip_star_sword","name":"星陨流光剑","category":"法宝装备","grade":3,"grade_name":"玄阶"},
+    {"id":"equip_ice_armor","name":"玄冰星辰甲","category":"法宝装备","grade":3,"grade_name":"玄阶"},
+    {"id":"equip_jiuyou_sword","name":"九幽斩仙剑","category":"法宝装备","grade":4,"grade_name":"仙阶"},
+    {"id":"equip_mingyuan_armor","name":"冥渊玄晶甲","category":"法宝装备","grade":4,"grade_name":"仙阶"},
+    {"id":"equip_xinghe_sword","name":"星河破虚剑","category":"法宝装备","grade":4,"grade_name":"仙阶"},
+    {"id":"equip_xingchen_robe","name":"星辰道袍","category":"法宝装备","grade":4,"grade_name":"仙阶"},
+    {"id":"equip_hunyuan_robe","name":"混元宝衣","category":"法宝装备","grade":5,"grade_name":"神阶"},
+    {"id":"equip_hundun_axe","name":"混沌开天斧","category":"法宝装备","grade":5,"grade_name":"神阶"},
+    {"id":"equip_zaohua_robe","name":"造化仙衣","category":"法宝装备","grade":5,"grade_name":"神阶"},
+    {"id":"equip_hongmeng_sword","name":"鸿蒙诛仙剑","category":"法宝装备","grade":5,"grade_name":"神阶"},
+    {"id":"item_ninglu","name":"凝露花","category":"灵材","grade":1,"grade_name":"凡阶"},
+    {"id":"item_crude_iron","name":"粗玄铁","category":"灵材","grade":1,"grade_name":"凡阶"},
+    {"id":"item_cuiyun_wood","name":"翠云灵木","category":"灵材","grade":1,"grade_name":"凡阶"},
+    {"id":"item_qingye","name":"青叶草","category":"灵材","grade":1,"grade_name":"凡阶"},
+    {"id":"item_qingling_wood","name":"青灵木","category":"灵材","grade":1,"grade_name":"凡阶"},
+    {"id":"item_qinggang_ore","name":"青罡铁矿","category":"灵材","grade":1,"grade_name":"凡阶"},
+    {"id":"item_beast_core","name":"妖兽内丹","category":"灵材","grade":2,"grade_name":"灵阶"},
+    {"id":"item_demon_essence","name":"妖将精魄","category":"灵材","grade":2,"grade_name":"灵阶"},
+    {"id":"item_hanyu","name":"寒玉髓矿","category":"灵材","grade":2,"grade_name":"灵阶"},
+    {"id":"item_biyu_shen","name":"碧玉灵参","category":"灵材","grade":2,"grade_name":"灵阶"},
+    {"id":"item_mithril","name":"秘银矿","category":"灵材","grade":2,"grade_name":"灵阶"},
+    {"id":"item_ziyun","name":"紫云芝","category":"灵材","grade":2,"grade_name":"灵阶"},
+    {"id":"item_chiyan_wutong","name":"赤焰梧桐","category":"灵材","grade":2,"grade_name":"灵阶"},
+    {"id":"item_chiyan","name":"赤焰草","category":"灵材","grade":2,"grade_name":"灵阶"},
+    {"id":"item_redgold","name":"赤铜精金","category":"灵材","grade":2,"grade_name":"灵阶"},
+    {"id":"item_ironwood","name":"铁心木","category":"灵材","grade":2,"grade_name":"灵阶"},
+    {"id":"item_thunderwood","name":"雷击沉香木","category":"灵材","grade":2,"grade_name":"灵阶"},
+    {"id":"item_icewood","name":"万年玄冰木","category":"灵材","grade":3,"grade_name":"玄阶"},
+    {"id":"item_ancient_soul","name":"上古残魂","category":"灵材","grade":3,"grade_name":"玄阶"},
+    {"id":"item_jiuye","name":"九叶仙芝","category":"灵材","grade":3,"grade_name":"玄阶"},
+    {"id":"item_primordial_crystal","name":"太初灵晶","category":"灵材","grade":3,"grade_name":"玄阶"},
+    {"id":"item_taixu_gold","name":"太虚仙金","category":"灵材","grade":3,"grade_name":"玄阶"},
+    {"id":"item_hansui","name":"寒髓草","category":"灵材","grade":3,"grade_name":"玄阶"},
+    {"id":"item_fusang","name":"扶桑神木","category":"灵材","grade":3,"grade_name":"玄阶"},
+    {"id":"item_starwood","name":"星纹梧桐木","category":"灵材","grade":3,"grade_name":"玄阶"},
+    {"id":"item_xinghui","name":"星辉灵芝","category":"灵材","grade":3,"grade_name":"玄阶"},
+    {"id":"item_star_core","name":"星辰核心","category":"灵材","grade":3,"grade_name":"玄阶"},
+    {"id":"item_stariron","name":"星辰陨铁","category":"灵材","grade":3,"grade_name":"玄阶"},
+    {"id":"item_jiuyou_crystal","name":"九幽玄晶","category":"灵材","grade":4,"grade_name":"仙阶"},
+    {"id":"item_taiyi_lian","name":"太乙青莲","category":"灵材","grade":4,"grade_name":"仙阶"},
+    {"id":"item_thunder_essence","name":"太虚雷精","category":"灵材","grade":4,"grade_name":"仙阶"},
+    {"id":"item_huashen_note","name":"幽冥残卷","category":"灵材","grade":4,"grade_name":"仙阶"},
+    {"id":"item_jianmu","name":"建木灵枝","category":"灵材","grade":4,"grade_name":"仙阶"},
+    {"id":"item_xingchen_sang","name":"星辰神桑","category":"灵材","grade":4,"grade_name":"仙阶"},
+    {"id":"item_xingyun_iron","name":"星陨神铁","category":"灵材","grade":4,"grade_name":"仙阶"},
+    {"id":"item_dragon_scale","name":"真龙残鳞","category":"灵材","grade":4,"grade_name":"仙阶"},
+    {"id":"item_longxue","name":"龙血草","category":"灵材","grade":4,"grade_name":"仙阶"},
+    {"id":"item_worldtree","name":"世界树心木","category":"灵材","grade":5,"grade_name":"神阶"},
+    {"id":"item_hundun_stone","name":"混沌母气石","category":"灵材","grade":5,"grade_name":"神阶"},
+    {"id":"item_hundun_flower","name":"混沌道花","category":"灵材","grade":5,"grade_name":"神阶"},
+    {"id":"item_hundun_vine","name":"混沌青藤木","category":"灵材","grade":5,"grade_name":"神阶"},
+    {"id":"item_hongmeng_herb","name":"鸿蒙不死药","category":"灵材","grade":5,"grade_name":"神阶"},
+    {"id":"item_hongmeng_gold","name":"鸿蒙紫金","category":"灵材","grade":5,"grade_name":"神阶"},
+    {"id":"seed_ninglu","name":"凝露花灵种","category":"灵种","grade":1,"grade_name":"凡阶"},
+    {"id":"seed_spirit_berry","name":"赤阳灵果种","category":"灵种","grade":1,"grade_name":"凡阶"},
+    {"id":"seed_qingye","name":"青叶草灵种","category":"灵种","grade":1,"grade_name":"凡阶"},
+    {"id":"seed_biyu","name":"碧玉灵参种","category":"灵种","grade":2,"grade_name":"灵阶"},
+    {"id":"seed_ziyun","name":"紫云芝灵种","category":"灵种","grade":2,"grade_name":"灵阶"},
+    {"id":"seed_chiyan","name":"赤焰草灵种","category":"灵种","grade":2,"grade_name":"灵阶"},
+    {"id":"seed_jiuye","name":"九叶仙芝种","category":"灵种","grade":3,"grade_name":"玄阶"},
+    {"id":"seed_hansui","name":"寒髓草灵种","category":"灵种","grade":3,"grade_name":"玄阶"},
+    {"id":"seed_xinghui","name":"星辉灵芝种","category":"灵种","grade":3,"grade_name":"玄阶"},
+    {"id":"seed_taiyi","name":"太乙青莲种","category":"灵种","grade":4,"grade_name":"仙阶"},
+    {"id":"seed_longxue","name":"龙血草灵种","category":"灵种","grade":4,"grade_name":"仙阶"},
+    {"id":"seed_hundun","name":"混沌道花种","category":"灵种","grade":5,"grade_name":"神阶"},
+    {"id":"seed_hongmeng","name":"鸿蒙不死药种","category":"灵种","grade":5,"grade_name":"神阶"},
+    {"id":"item_qingwen_fish","name":"青纹灵鲫","category":"灵鱼","grade":1,"grade_name":"凡阶"},
+    {"id":"item_spirit_fish","name":"碧波灵鱼","category":"灵鱼","grade":2,"grade_name":"灵阶"},
+    {"id":"item_chilin_fish","name":"赤鳞火鲤","category":"灵鱼","grade":2,"grade_name":"灵阶"},
+    {"id":"item_hantan_eel","name":"寒潭银鳗","category":"灵鱼","grade":3,"grade_name":"玄阶"},
+    {"id":"item_jinsui_dragonfish","name":"金髓龙鱼","category":"灵鱼","grade":4,"grade_name":"仙阶"},
+    {"id":"item_earth_talisman","name":"厚土护身符","category":"符箓","grade":1,"grade_name":"凡阶"},
+    {"id":"item_fireball_talisman","name":"烈火攻伐符","category":"符箓","grade":1,"grade_name":"凡阶"},
+    {"id":"item_thunder_talisman","name":"引雷攻伐符","category":"符箓","grade":2,"grade_name":"灵阶"},
+    {"id":"item_turtle_talisman","name":"玄龟盾符","category":"符箓","grade":2,"grade_name":"灵阶"},
+    {"id":"item_qingmu_ward","name":"青木回春符","category":"符箓","grade":2,"grade_name":"灵阶"},
+    {"id":"item_taiji_talisman","name":"太极金光符","category":"符箓","grade":3,"grade_name":"玄阶"},
+    {"id":"item_taixu_shield","name":"太虚金光符","category":"符箓","grade":3,"grade_name":"玄阶"},
+    {"id":"item_xuanbing_talisman","name":"玄冰护体符","category":"符箓","grade":3,"grade_name":"玄阶"},
+    {"id":"item_zixiao_talisman","name":"紫霄神雷符","category":"符箓","grade":3,"grade_name":"玄阶"},
+    {"id":"item_jiuyou_ward","name":"九幽镇魂符","category":"符箓","grade":4,"grade_name":"仙阶"},
+    {"id":"item_taixu_thunder","name":"太虚天雷符","category":"符箓","grade":4,"grade_name":"仙阶"},
+    {"id":"item_jianmu_ward","name":"建木长春符","category":"符箓","grade":4,"grade_name":"仙阶"},
+    {"id":"item_xingchen_thunder","name":"星辰陨雷符","category":"符箓","grade":4,"grade_name":"仙阶"},
+    {"id":"item_xingyun_ward","name":"星陨灭魔符","category":"符箓","grade":4,"grade_name":"仙阶"},
+    {"id":"item_worldtree_ward","name":"世界树不灭符","category":"符箓","grade":5,"grade_name":"神阶"},
+    {"id":"item_hundun_thunder","name":"混沌裂空符","category":"符箓","grade":5,"grade_name":"神阶"},
+    {"id":"item_hundun_ward","name":"混沌金刚符","category":"符箓","grade":5,"grade_name":"神阶"},
+    {"id":"item_hongmeng_thunder","name":"鸿蒙紫霄神雷符","category":"符箓","grade":5,"grade_name":"神阶"}
+  ];
 
   function setState(el, text, ok){
     el.textContent = text || "";
@@ -348,6 +824,214 @@
     return isNaN(v) ? 0 : v * mult;
   }
 
+  // ---------------- 云档管理与修复 ----------------
+  function parseSaveJson(text){
+    try { return JSON.parse(text); } catch (e) { return null; }
+  }
+
+  function fillSaveRealmOptions(options){
+    const list = (Array.isArray(options) && options.length)
+      ? options
+      : REALM_NAMES.map((name, order) => ({order, name}));
+    saveRealmOptions = list;
+    const select = $("saveRealmOrder");
+    select.replaceChildren();
+    list.forEach((item) => {
+      const option = document.createElement("option");
+      option.value = String(item.order);
+      option.textContent = String(item.name);
+      select.appendChild(option);
+    });
+  }
+
+  function renderSaveHistory(history){
+    const box = $("saveHistory");
+    box.replaceChildren();
+    if (!Array.isArray(history) || history.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "muted";
+      empty.textContent = "暂无历史快照；首次覆盖旧云档后自动留存。";
+      box.appendChild(empty);
+      return;
+    }
+    history.forEach((item) => {
+      const row = document.createElement("div");
+      row.className = "save-hist-item";
+      const main = document.createElement("div");
+      main.className = "save-hist-main";
+      const title = document.createElement("div");
+      title.textContent = "第 " + (item.save_rev || 0) + " 版 · " +
+        (item.realm_name || "—") + " · " + (item.spirit_stones || "0") + " 灵石";
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = "修行 " + formatPlay(item.play_seconds) +
+        " · 备份于 " + formatTime(item.saved_at) +
+        (item.backup_reason ? " · " + (SAVE_BACKUP_REASON[item.backup_reason] || item.backup_reason) : "");
+      main.appendChild(title);
+      main.appendChild(meta);
+      const rollback = document.createElement("button");
+      rollback.className = "btn-line btn-mini";
+      rollback.textContent = "回滚到此版";
+      rollback.addEventListener("click", () => rollbackCloudSave(item.id, rollback));
+      row.appendChild(main);
+      row.appendChild(rollback);
+      box.appendChild(row);
+    });
+  }
+
+  function renderSaveEditor(data){
+    const summary = data.summary || {};
+    const parsed = parseSaveJson(data.save_json || "");
+    const state = parsed && parsed.state && typeof parsed.state === "object" ? parsed.state : {};
+    const inventory = state.inventory && typeof state.inventory === "object" ? state.inventory : {};
+    const stats = state.stats && typeof state.stats === "object" ? state.stats : {};
+    fillSaveRealmOptions(data.realm_options);
+    const order = Math.max(0, Math.min(30, Number(summary.realm_order) || 0));
+    $("saveRealmOrder").value = String(order);
+    $("saveCultivation").value = String(summary.cultivation_xp != null ? summary.cultivation_xp : (state.cultivation_xp || 0));
+    $("saveStones").value = String(summary.spirit_stones != null ? summary.spirit_stones : (inventory.item_spirit_stone || 0));
+    $("saveAlliance").value = String(state.alliance_points != null ? state.alliance_points : 0);
+    $("saveTower").value = String(summary.tower_floor != null ? summary.tower_floor : (state.tower_highest_floor || 0));
+    $("savePlay").value = String(summary.play_seconds != null ? summary.play_seconds : (stats.play_seconds || 0));
+    $("saveJson").value = String(data.save_json || "");
+    $("saveModalSub").textContent = "UID " + data.uid + " · " + (saveEditorUsername || "—") +
+      " · 云篆第 " + (summary.save_rev || 0) + " 版";
+    renderSaveHistory(data.history || []);
+  }
+
+  async function loadSaveEditor(){
+    if (!saveEditorUid) return;
+    const uid = saveEditorUid;
+    setState($("saveState"), "正在读取云档…");
+    try {
+      const data = await api("/api/admin/users/" + uid + "/save");
+      if (uid !== saveEditorUid) return;
+      renderSaveEditor(data);
+      setState($("saveState"), "云档已读取。", true);
+    } catch (e) {
+      setState($("saveState"), e.message || "读取云档失败", false);
+      if (e.status === 401) handleKeyLost(e.message);
+    }
+  }
+
+  async function openSaveEditor(uid, username){
+    saveEditorUid = Number(uid) || 0;
+    saveEditorUsername = username || "";
+    saveEditorBusy = false;
+    $("saveModalMask").classList.add("open");
+    $("saveJson").value = "";
+    $("saveHistory").replaceChildren();
+    setState($("saveState"), "正在读取云档…");
+    await loadSaveEditor();
+  }
+
+  function closeSaveEditor(){
+    if (saveEditorBusy) return;
+    $("saveModalMask").classList.remove("open");
+    saveEditorUid = 0;
+    saveEditorUsername = "";
+  }
+
+  async function submitSaveQuick(){
+    if (!saveEditorUid || saveEditorBusy) return;
+    saveEditorBusy = true;
+    setState($("saveState"), "正在写入快捷修正…");
+    try {
+      const data = await api("/api/admin/users/" + saveEditorUid + "/save", {
+        method: "POST",
+        body: JSON.stringify({quick: {
+          realm_order: parseInt($("saveRealmOrder").value, 10) || 0,
+          cultivation_xp: Number($("saveCultivation").value) || 0,
+          spirit_stones: $("saveStones").value.trim(),
+          alliance_points: Math.max(0, parseInt($("saveAlliance").value, 10) || 0),
+          tower_floor: Math.max(0, parseInt($("saveTower").value, 10) || 0),
+          play_seconds: Math.max(0, parseInt($("savePlay").value, 10) || 0)
+        }})
+      });
+      await refreshUsers();
+      await loadSaveEditor();
+      setState($("saveState"), "已写入云档，云篆第 " + (data.save_rev || 0) + " 版。", true);
+    } catch (e) {
+      setState($("saveState"), e.message || "写入失败", false);
+      if (e.status === 401) handleKeyLost(e.message);
+    } finally {
+      saveEditorBusy = false;
+    }
+  }
+
+  async function submitSaveJson(){
+    if (!saveEditorUid || saveEditorBusy) return;
+    const text = $("saveJson").value.trim();
+    if (!text) {
+      setState($("saveState"), "完整 JSON 不能为空。", false);
+      return;
+    }
+    if (!parseSaveJson(text)) {
+      setState($("saveState"), "完整 JSON 无法解析，请先修正格式。", false);
+      return;
+    }
+    saveEditorBusy = true;
+    setState($("saveState"), "正在写入完整云档…");
+    try {
+      const data = await api("/api/admin/users/" + saveEditorUid + "/save", {
+        method: "POST",
+        body: JSON.stringify({save_json: text})
+      });
+      await refreshUsers();
+      await loadSaveEditor();
+      setState($("saveState"), "完整云档已写入，云篆第 " + (data.save_rev || 0) + " 版。", true);
+    } catch (e) {
+      setState($("saveState"), e.message || "写入完整云档失败", false);
+      if (e.status === 401) handleKeyLost(e.message);
+    } finally {
+      saveEditorBusy = false;
+    }
+  }
+
+  async function handleSaveFile(event){
+    const file = event.target.files && event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      $("saveJson").value = text;
+      const parsed = parseSaveJson(text);
+      if (!parsed || !parsed.state) {
+        setState($("saveState"), "已载入文件，但缺少 state，写入前请核对。", false);
+        return;
+      }
+      if (confirm("已载入 " + file.name + "。是否立即覆盖云端云档？当前云档会先进入历史快照。")) {
+        await submitSaveJson();
+        return;
+      }
+      setState($("saveState"), "已载入 " + file.name + "，可点击「写入完整 JSON」覆盖云档。", true);
+    } catch (e) {
+      setState($("saveState"), "读取本地文件失败。", false);
+    }
+  }
+
+  async function rollbackCloudSave(historyID, button){
+    if (!saveEditorUid || saveEditorBusy) return;
+    if (!confirm("确认将云档回滚到该历史快照？当前云档会先备份，版本将 +1。")) return;
+    saveEditorBusy = true;
+    if (button) button.disabled = true;
+    setState($("saveState"), "正在回滚云档…");
+    try {
+      const data = await api("/api/admin/users/" + saveEditorUid + "/save/rollback", {
+        method: "POST", body: JSON.stringify({history_id: historyID})
+      });
+      await refreshUsers();
+      await loadSaveEditor();
+      setState($("saveState"), "已回滚，云篆第 " + (data.save_rev || 0) + " 版。", true);
+    } catch (e) {
+      setState($("saveState"), e.message || "回滚失败", false);
+      if (e.status === 401) handleKeyLost(e.message);
+    } finally {
+      saveEditorBusy = false;
+      if (button) button.disabled = false;
+    }
+  }
+
   function cell(tr, text, className){
     const td = document.createElement("td");
     td.textContent = text;
@@ -356,15 +1040,34 @@
     return td;
   }
 
-  // ---------------- 密钥栏收起 / 展开 ----------------
+  // ---------------- 密钥栏收起 / 展开 + 标签页 ----------------
   function collapseKey(){
     $("keyCard").style.display = "none";
     $("keyStrip").style.display = "inline-block";
-    $("overviewCard").style.display = "block";
+    $("appShell").style.display = "block";
   }
   function expandKey(){
     $("keyCard").style.display = "block";
     $("keyStrip").style.display = "none";
+    $("appShell").style.display = "none";
+  }
+
+  function setTab(name){
+    if (!$("tabBar")) return;
+    const buttons = $("tabBar").querySelectorAll(".tab");
+    let found = false;
+    buttons.forEach((b) => {
+      const on = b.dataset.tab === name;
+      b.classList.toggle("active", on);
+      if (on) found = true;
+    });
+    activeTab = found ? name : "users";
+    sessionStorage.setItem("jade_admin_tab", activeTab);
+    document.querySelectorAll(".tab-panel").forEach((p) => {
+      p.classList.toggle("active", p.id === "tab" + activeTab.charAt(0).toUpperCase() + activeTab.slice(1));
+    });
+    if (activeTab === "board") renderBoard();
+    if (activeTab === "feedback") refreshFeedbacks();
   }
 
   // ---------------- 宗门概览 ----------------
@@ -376,7 +1079,79 @@
     $("statOnline").textContent = data.online_count != null ? data.online_count : "—";
     $("statPatch").textContent = Array.isArray(data.patches) ? data.patches.length :
       (data.latest_patch_rev != null ? data.latest_patch_rev : "—");
+    overviewLatestRev = Number(data.latest_patch_rev) || 0;
+    if (!patchRevTouched && $("patchRev")) {
+      $("patchRev").value = String(overviewLatestRev + 1);
+    }
+    $("lastRefresh").textContent = "最后刷新：" + formatTime(Math.floor(Date.now() / 1000));
+    const openFeedback = Number(data.open_feedback_count) || 0;
+    const badge = $("feedbackBadge");
+    if (badge) {
+      badge.textContent = openFeedback > 99 ? "99+" : String(openFeedback);
+      badge.hidden = openFeedback <= 0;
+    }
     renderPatches(data.patches);
+    renderAPK(data.latest_apk);
+  }
+
+  function renderAPK(apk){
+    const box = $("apkCurrent");
+    if (!box) return;
+    box.replaceChildren();
+    if (!apk) {
+      const d = document.createElement("div");
+      d.className = "muted"; d.textContent = "暂无整包发布。";
+      box.appendChild(d);
+      return;
+    }
+    const card = document.createElement("div");
+    card.className = "patch-item";
+    const rev = document.createElement("div");
+    rev.className = "rev"; rev.textContent = "v" + apk.version + (apk.force ? " · 强制" : "");
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = formatBytes(apk.size) + " · SHA256 " + String(apk.sha256 || "").slice(0, 12) +
+      " · " + formatTime(apk.created_at);
+    card.appendChild(rev); card.appendChild(meta);
+    if (apk.notes) {
+      const notes = document.createElement("div");
+      notes.className = "notes apk-notes"; notes.textContent = apk.notes;
+      card.appendChild(notes);
+    }
+    const ops = document.createElement("div");
+    ops.className = "patch-ops";
+    const copy = document.createElement("button");
+    copy.className = "btn-line btn-mini"; copy.textContent = "复制下载链接";
+    copy.addEventListener("click", () => copyDownloadURL(apk.url));
+    const del = document.createElement("button");
+    del.className = "btn-danger btn-mini"; del.textContent = "撤回";
+    del.addEventListener("click", () => deleteAPKRelease(del));
+    ops.appendChild(copy); ops.appendChild(del);
+    card.appendChild(ops);
+    box.appendChild(card);
+  }
+
+  async function copyDownloadURL(path){
+    const url = new URL(path, window.location.href).href;
+    try {
+      await navigator.clipboard.writeText(url);
+      alert("下载链接已复制。");
+    } catch (e) {
+      prompt("请手动复制下载链接：", url);
+    }
+  }
+
+  async function deleteAPKRelease(button){
+    if (!confirm("确认撤回当前整包？玩家将无法再下载该安装包。")) return;
+    button.disabled = true;
+    try {
+      await api("/api/admin/apk/delete", {method: "POST"});
+      await refreshOverview();
+    } catch (e) {
+      alert(e.message || "撤回失败");
+      button.disabled = false;
+      if (e.status === 401) handleKeyLost(e.message);
+    }
   }
 
   function renderPatches(patches){
@@ -445,6 +1220,9 @@
     if (q) {
       list = list.filter((u) => String(u.username || "").toLowerCase().includes(q));
     }
+    const online = $("userOnline") ? $("userOnline").value : "all";
+    if (online === "online") list = list.filter((u) => !!u.is_online);
+    if (online === "offline") list = list.filter((u) => !u.is_online);
     const mode = $("userSort").value;
     list.sort((a, b) => {
       if (mode === "realm") {
@@ -478,6 +1256,15 @@
       status.title = u.is_online ? "2.5 分钟内有活跃记录" :
         ("最后活跃：" + formatTime(u.last_seen_at));
       if (!u.is_online && u.last_seen_at > 0) status.textContent += " · " + formatTime(u.last_seen_at);
+      const badges = [];
+      if (u.leaderboard_banned) badges.push("已禁榜");
+      if ((u.suspicious_reason || "").trim()) badges.push("疑似异常");
+      if (badges.length) {
+        status.textContent += " · " + badges.join(" · ");
+        status.className = "danger";
+        status.title = (status.title || "") + "\n异常原因：" +
+          ((u.suspicious_reason || "—") + "\n标记时间：" + (u.suspicious_at || "—"));
+      }
       const revTd = cell(tr, u.has_save ? ("第 " + u.save_rev + " 版") : "尚未上传");
       if (!u.has_save) revTd.className = "muted";
       cell(tr, u.has_save ? (u.realm_name || "—") : "—");
@@ -486,6 +1273,10 @@
       cell(tr, u.has_save ? formatPlay(u.play_seconds) : "—");
       const ops = document.createElement("td");
       ops.className = "ops";
+      const saveBtn = document.createElement("button");
+      saveBtn.className = "btn-line btn-mini";
+      saveBtn.textContent = "云档";
+      saveBtn.addEventListener("click", () => openSaveEditor(u.uid, u.username));
       const mailBtn = document.createElement("button");
       mailBtn.className = "btn-line btn-mini";
       mailBtn.textContent = "传书";
@@ -493,14 +1284,41 @@
       const reset = document.createElement("button");
       reset.className = "btn-line btn-mini";
       reset.textContent = "重置密令";
-      reset.addEventListener("click", () => resetPassword(u.uid, u.username));
+      reset.addEventListener("click", () => resetPassword(u.uid, u.username, reset));
+      const ban = document.createElement("button");
+      ban.className = u.leaderboard_banned ? "btn-line btn-mini" : "btn-danger btn-mini";
+      ban.textContent = u.leaderboard_banned ? "恢复上榜" : "禁榜";
+      if ((u.suspicious_reason || "").trim()) ban.title = "异常原因：" + u.suspicious_reason;
+      ban.addEventListener("click", () => setLeaderboardBan(u, ban));
       const del = document.createElement("button");
       del.className = "btn-danger btn-mini";
       del.textContent = "删除账号";
-      del.addEventListener("click", () => deleteUser(u.uid, u.username));
-      ops.appendChild(mailBtn); ops.appendChild(reset); ops.appendChild(del);
+      del.addEventListener("click", () => deleteUser(u.uid, u.username, del));
+      ops.appendChild(saveBtn); ops.appendChild(mailBtn); ops.appendChild(reset);
+      ops.appendChild(ban); ops.appendChild(del);
       tr.appendChild(ops);
       tbody.appendChild(tr);
+    }
+  }
+
+  async function setLeaderboardBan(user, button){
+    const next = !user.leaderboard_banned;
+    const message = next
+      ? ("确认禁止道号「" + (user.username || user.uid) + "」登上天道榜？")
+      : ("确认恢复道号「" + (user.username || user.uid) + "」登上天道榜？");
+    if (!confirm(message)) return;
+    if (button) button.disabled = true;
+    try {
+      await api("/api/admin/users/leaderboard_ban", {
+        method: "POST",
+        body: JSON.stringify({uid: user.uid, banned: next, clear_suspicious: !next})
+      });
+      await refreshUsers();
+    } catch (e) {
+      alert(e.message || "禁榜状态更新失败");
+      if (e.status === 401) handleKeyLost(e.message);
+    } finally {
+      if (button) button.disabled = false;
     }
   }
 
@@ -544,6 +1362,7 @@
       populateMailTargets();
       setState($("listState"), "已加载 " + allUsers.length + " 条仙籍。", true);
       collapseKey();
+      setTab(activeTab);
       refreshOverview();
       refreshMailHistory();
     } catch (e) {
@@ -560,7 +1379,6 @@
     adminKey = "";
     sessionStorage.removeItem(KEY_STORE);
     expandKey();
-    $("overviewCard").style.display = "none";
     setState($("keyState"), message || "密钥失效，请重新验证。", false);
   }
 
@@ -584,9 +1402,8 @@
         body: JSON.stringify({username: username, password: password})
       });
       lastCreated = {uid: data.uid, username: data.username, password: password};
-      result.textContent = "仙籍已立\n道号：" + data.username + "\n密令：" + password +
-        "\nUID：" + data.uid;
-      $("copyRow").style.display = "flex";
+      result.textContent = "仙籍已立 · " + data.username + " · UID " + data.uid + " · 密令 " + password;
+      $("copyBtn").style.display = "inline-block";
       await refreshUsers();
     } catch (e) {
       result.textContent = e.message;
@@ -596,13 +1413,15 @@
     }
   }
 
-  async function resetPassword(uid, username){
+  async function resetPassword(uid, username, button){
     const value = prompt("为「" + username + "」设置新密令（至少 6 位）：", "");
     if (value === null) return;
     if (new TextEncoder().encode(value).length < 6) {
       alert("密令至少 6 位。");
       return;
     }
+    if (!confirm("确认重置「" + username + "」的密令？旧密令将立即失效。")) return;
+    if (button) button.disabled = true;
     try {
       await api("/api/admin/users/reset_password", {
         method: "POST",
@@ -612,21 +1431,33 @@
     } catch (e) {
       alert(e.message);
       if (e.status === 401) handleKeyLost(e.message);
+    } finally {
+      if (button) button.disabled = false;
     }
   }
 
-  async function deleteUser(uid, username){
+  async function deleteUser(uid, username, button){
     if (!confirm("确认删除仙籍「" + username + "」及其云端玉简？此操作不可恢复。")) return;
+    if (button) button.disabled = true;
     try {
       await api("/api/admin/users/" + uid, {method: "DELETE"});
       await refreshUsers();
     } catch (e) {
       alert(e.message);
       if (e.status === 401) handleKeyLost(e.message);
+    } finally {
+      if (button) button.disabled = false;
     }
   }
 
-  async function publishPatch(){
+  function setUploadProgress(ratio, text){
+    const fill = $("uploadFill");
+    const label = $("progressText");
+    if (fill) fill.style.width = Math.max(0, Math.min(100, ratio)) + "%";
+    if (label) label.textContent = text;
+  }
+
+  function publishPatch(){
     const file = $("pckFile").files[0];
     const rev = Number($("patchRev").value);
     const notes = $("patchNotes").value.trim();
@@ -639,17 +1470,99 @@
     form.append("notes", notes);
     $("publishBtn").disabled = true;
     result.textContent = "正在上传并校验灵纹…";
-    try {
-      const data = await api("/api/admin/publish_patch", {method: "POST", body: form});
-      result.textContent = "第 " + data.rev + " 卷已发布\n大小：" + data.size +
-        " 字节\nSHA256：" + data.sha256;
-      await refreshOverview();
-    } catch (e) {
-      result.textContent = e.message;
-      if (e.status === 401) handleKeyLost(e.message);
-    } finally {
+    setUploadProgress(0, "上传准备中…");
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/admin/publish_patch");
+    xhr.setRequestHeader("X-Admin-Key", adminKey);
+    xhr.upload.onprogress = (e) => {
+      if (!e.lengthComputable) return;
+      const ratio = Math.round(e.loaded * 100 / e.total);
+      setUploadProgress(ratio, "上传 " + ratio + "% · " + formatBytes(e.loaded) + " / " + formatBytes(e.total));
+    };
+    xhr.onload = () => {
       $("publishBtn").disabled = false;
-    }
+      let payload = null;
+      try { payload = JSON.parse(xhr.responseText); } catch (e) { payload = null; }
+      if (xhr.status !== 200 || !payload || payload.code !== 0) {
+        const msg = (payload && payload.message) || ("发布失败（" + xhr.status + "）");
+        result.textContent = msg;
+        setUploadProgress(0, msg);
+        if (xhr.status === 401) handleKeyLost(msg);
+        return;
+      }
+      const data = payload.data || {};
+      result.textContent = "第 " + data.rev + " 卷已发布 · " + formatBytes(data.size) +
+        " · SHA256 " + data.sha256;
+      setUploadProgress(100, "发布完成");
+      patchRevTouched = false;
+      $("pckFile").value = "";
+      $("patchNotes").value = "";
+      refreshOverview();
+    };
+    xhr.onerror = () => {
+      $("publishBtn").disabled = false;
+      result.textContent = "无法连接服务器。";
+      setUploadProgress(0, "上传中断");
+    };
+    xhr.send(form);
+  }
+
+  function setApkProgress(ratio, text){
+    const fill = $("apkUploadFill");
+    const label = $("apkProgressText");
+    if (fill) fill.style.width = Math.max(0, Math.min(100, ratio)) + "%";
+    if (label) label.textContent = text;
+  }
+
+  function publishAPK(){
+    const file = $("apkFile").files[0];
+    const version = $("apkVersion").value.trim().replace(/^v/i, "");
+    const notes = $("apkNotes").value.trim();
+    const force = $("apkForce").checked;
+    const result = $("apkPublishResult");
+    if (!file) { result.textContent = "请选择 .apk 安装包。"; return; }
+    if (!/^\d+\.\d+\.\d+$/.test(version)) { result.textContent = "版本号需形如 1.0.3。"; return; }
+    const form = new FormData();
+    form.append("file", file);
+    form.append("version", version);
+    form.append("notes", notes);
+    form.append("force", force ? "true" : "false");
+    $("publishApkBtn").disabled = true;
+    result.textContent = "正在上传并校验整包…";
+    setApkProgress(0, "上传准备中…");
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/admin/publish_apk");
+    xhr.setRequestHeader("X-Admin-Key", adminKey);
+    xhr.upload.onprogress = (e) => {
+      if (!e.lengthComputable) return;
+      const ratio = Math.round(e.loaded * 100 / e.total);
+      setApkProgress(ratio, "上传 " + ratio + "% · " + formatBytes(e.loaded) + " / " + formatBytes(e.total));
+    };
+    xhr.onload = () => {
+      $("publishApkBtn").disabled = false;
+      let payload = null;
+      try { payload = JSON.parse(xhr.responseText); } catch (e) { payload = null; }
+      if (xhr.status !== 200 || !payload || payload.code !== 0) {
+        const msg = (payload && payload.message) || ("发布失败（" + xhr.status + "）");
+        result.textContent = msg;
+        setApkProgress(0, msg);
+        if (xhr.status === 401) handleKeyLost(msg);
+        return;
+      }
+      const data = payload.data || {};
+      result.textContent = "v" + data.version + " 已发布 · " + formatBytes(data.size) +
+        " · SHA256 " + data.sha256;
+      setApkProgress(100, "发布完成");
+      $("apkFile").value = "";
+      $("apkNotes").value = "";
+      refreshOverview();
+    };
+    xhr.onerror = () => {
+      $("publishApkBtn").disabled = false;
+      result.textContent = "无法连接服务器。";
+      setApkProgress(0, "上传中断");
+    };
+    xhr.send(form);
   }
 
   async function copyCreated(){
@@ -687,18 +1600,10 @@
       ? previous : "0";
   }
 
-  function initItemCatalog(){
-    const list = $("jade-item-catalog");
-    if (!list) return;
-    list.replaceChildren();
-    for (const item of JADE_ITEM_CATALOG) {
-      const option = document.createElement("option");
-      option.value = item.id;
-      option.label = item.name + " · " + item.category_label;
-      option.textContent = option.label;
-      list.appendChild(option);
-    }
-  }
+  const ITEM_CATEGORIES = ["全部", "灵材", "灵种", "灵鱼", "丹药", "符箓", "法宝装备"];
+  let selectedMailItems = [];
+  let itemPickerCategory = "全部";
+  let itemPickerQuery = "";
 
   function findCatalogItem(value){
     const raw = String(value || "").trim();
@@ -710,44 +1615,204 @@
       || item.id.toLowerCase().includes(key)) || null;
   }
 
-  function updateItemHint(row){
-    const input = row.querySelector(".mail-item-id");
-    const hint = row.querySelector(".mail-item-hint");
-    if (!input || !hint) return;
-    const raw = input.value.trim();
-    if (!raw) { hint.textContent = ""; hint.classList.remove("match"); return; }
-    const match = findCatalogItem(raw);
-    if (match) {
-      hint.textContent = match.name + " · " + match.category_label;
-      hint.classList.add("match");
-    } else {
-      hint.textContent = "自定义物品ID";
-      hint.classList.remove("match");
-    }
+  function catalogItemName(id){
+    const match = findCatalogItem(id);
+    return match ? match.name : String(id || "?");
   }
 
-  function addMailItemRow(id, count){
-    const row = document.createElement("div");
-    row.className = "mail-item-row";
-    const itemId = document.createElement("input");
-    itemId.type = "text"; itemId.className = "mail-item-id";
-    itemId.setAttribute("list", "jade-item-catalog");
-    itemId.placeholder = "输入中文名搜索或填物品ID"; itemId.value = id || "";
-    const itemCount = document.createElement("input");
-    itemCount.type = "number"; itemCount.className = "mail-item-count";
-    itemCount.min = "1"; itemCount.step = "1"; itemCount.value = count || "1";
-    const hint = document.createElement("span");
-    hint.className = "mail-item-hint";
-    const remove = document.createElement("button");
-    remove.className = "btn-danger btn-mini"; remove.type = "button";
-    remove.textContent = "移除";
-    remove.addEventListener("click", () => row.remove());
-    itemId.addEventListener("input", () => updateItemHint(row));
-    itemId.addEventListener("change", () => updateItemHint(row));
-    row.appendChild(itemId); row.appendChild(itemCount); row.appendChild(hint);
-    row.appendChild(remove);
-    $("mailItems").appendChild(row);
-    updateItemHint(row);
+  function selectedCount(id){
+    const found = selectedMailItems.find((entry) => entry.id === id);
+    return found ? Math.max(0, Number(found.count) || 0) : 0;
+  }
+
+  function updateMailItemCountHint(){
+    const hint = $("mailItemCountHint");
+    if (!hint) return;
+    if (!selectedMailItems.length) {
+      hint.textContent = "尚未选择物品";
+      hint.classList.remove("match");
+      return;
+    }
+    const total = selectedMailItems.reduce((sum, entry) => sum + (Number(entry.count) || 0), 0);
+    hint.textContent = "已选 " + selectedMailItems.length + " 种 · 共 " + total + " 件";
+    hint.classList.add("match");
+  }
+
+  function renderMailItems(){
+    const box = $("mailItems");
+    if (!box) return;
+    box.replaceChildren();
+    for (const entry of selectedMailItems) {
+      const item = findCatalogItem(entry.id);
+      const row = document.createElement("div");
+      row.className = "mail-item-row";
+      const main = document.createElement("div");
+      main.className = "mail-item-main";
+      const name = document.createElement("span");
+      name.className = "mail-item-name";
+      name.textContent = item ? item.name : entry.id;
+      name.title = name.textContent;
+      const idText = document.createElement("span");
+      idText.className = "mail-item-id";
+      idText.textContent = entry.id + (item ? " · " + item.category : "");
+      main.appendChild(name); main.appendChild(idText);
+      const count = document.createElement("input");
+      count.type = "number"; count.className = "mail-item-count";
+      count.min = "1"; count.step = "1"; count.value = String(Math.max(1, Number(entry.count) || 1));
+      count.addEventListener("input", () => {
+        const n = Number(count.value);
+        entry.count = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+        updateMailItemCountHint();
+      });
+      const remove = document.createElement("button");
+      remove.className = "btn-danger btn-mini"; remove.type = "button";
+      remove.textContent = "移除";
+      remove.addEventListener("click", () => {
+        selectedMailItems = selectedMailItems.filter((x) => x.id !== entry.id);
+        renderMailItems();
+        if (itemPickerOpen()) renderItemPicker();
+      });
+      row.appendChild(main); row.appendChild(count); row.appendChild(remove);
+      box.appendChild(row);
+    }
+    updateMailItemCountHint();
+  }
+
+  function addMailItem(id, count){
+    const item = findCatalogItem(id);
+    if (!item) return;
+    const amount = Math.max(1, Math.floor(Number(count) || 1));
+    const found = selectedMailItems.find((entry) => entry.id === item.id);
+    if (found) {
+      found.count = Math.max(1, (Number(found.count) || 0) + amount);
+    } else {
+      selectedMailItems.push({id: item.id, count: amount});
+    }
+    renderMailItems();
+    if (itemPickerOpen()) renderItemPicker();
+  }
+
+  function collectMailItems(){
+    return selectedMailItems.map((entry) => ({
+      id: entry.id,
+      count: Math.floor(Number(entry.count) || 0)
+    })).filter((entry) => entry.id && entry.count > 0);
+  }
+
+  function itemPickerOpen(){
+    const mask = $("itemPickerMask");
+    return !!mask && !mask.hidden;
+  }
+
+  function openItemPicker(){
+    const mask = $("itemPickerMask");
+    if (!mask) return;
+    mask.hidden = false;
+    mask.classList.add("open");
+    renderItemPicker();
+    const search = $("itemPickerSearch");
+    if (search) search.focus();
+  }
+
+  function closeItemPicker(){
+    const mask = $("itemPickerMask");
+    if (!mask) return;
+    mask.classList.remove("open");
+    mask.hidden = true;
+  }
+
+  function renderItemPicker(){
+    const tabs = $("itemPickerTabs");
+    const grid = $("itemPickerGrid");
+    if (!tabs || !grid) return;
+    if (!tabs.childElementCount) {
+      for (const category of ITEM_CATEGORIES) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = category;
+        button.dataset.category = category;
+        button.addEventListener("click", () => {
+          itemPickerCategory = category;
+          renderItemPicker();
+        });
+        tabs.appendChild(button);
+      }
+    }
+    for (const button of tabs.querySelectorAll("button")) {
+      button.classList.toggle("active", button.dataset.category === itemPickerCategory);
+    }
+    const query = itemPickerQuery.trim().toLowerCase();
+    const filtered = JADE_ITEM_CATALOG.filter((item) => {
+      if (itemPickerCategory !== "全部" && item.category !== itemPickerCategory) return false;
+      if (!query) return true;
+      return item.name.toLowerCase().includes(query) || item.id.toLowerCase().includes(query);
+    });
+    const keepScroll = grid.scrollTop;
+    grid.replaceChildren();
+    for (const item of filtered) {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "item-pick-card" + (selectedCount(item.id) > 0 ? " selected" : "");
+      const name = document.createElement("span");
+      name.className = "pick-name grade-" + Math.max(1, Math.min(5, Number(item.grade) || 1));
+      name.textContent = item.name;
+      const id = document.createElement("span");
+      id.className = "pick-id";
+      id.textContent = item.id;
+      const meta = document.createElement("span");
+      meta.className = "pick-meta";
+      const gradeText = item.grade_name || (item.grade + "阶");
+      const picked = selectedCount(item.id);
+      meta.innerHTML = "<span>" + item.category + " · " + gradeText + "</span><span>" +
+        (picked > 0 ? "已选 ×" + picked : "点击加入") + "</span>";
+      card.appendChild(name); card.appendChild(id); card.appendChild(meta);
+      card.addEventListener("click", () => addMailItem(item.id, 1));
+      grid.appendChild(card);
+    }
+    grid.scrollTop = keepScroll;
+    const count = $("itemPickerCount");
+    if (count) count.textContent = filtered.length + " 项";
+  }
+
+  function autoGrow(el){
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.max(72, el.scrollHeight) + "px";
+  }
+
+  function initItemPicker(){
+    const search = $("itemPickerSearch");
+    if (search) {
+      search.addEventListener("input", () => {
+        itemPickerQuery = search.value || "";
+        renderItemPicker();
+      });
+    }
+    const openBtns = [$("addMailItemBtn"), $("mailItemSearchTrigger")];
+    for (const btn of openBtns) {
+      if (!btn) continue;
+      btn.addEventListener("click", openItemPicker);
+      btn.addEventListener("focus", openItemPicker);
+    }
+    const closeBtn = $("itemPickerCloseBtn");
+    if (closeBtn) closeBtn.addEventListener("click", closeItemPicker);
+    const mask = $("itemPickerMask");
+    if (mask) {
+      mask.addEventListener("click", (event) => {
+        if (event.target === mask) closeItemPicker();
+      });
+    }
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && itemPickerOpen()) closeItemPicker();
+    });
+    renderMailItems();
+  }
+
+  function clearMailItems(showState = true){
+    selectedMailItems = [];
+    renderMailItems();
+    if (itemPickerOpen()) renderItemPicker();
+    if (showState) setState($("mailState"), "附带物品已清空。", true);
   }
 
   function pickMailTarget(uid, username){
@@ -755,15 +1820,16 @@
     $("mailTarget").value = String(uid);
     $("mailTitle").value = "仙盟传书 · " + (username || ("UID " + uid));
     setState($("mailState"), "已选择「" + (username || uid) + "」，请填写传书内容。", true);
-    $("mailCard").scrollIntoView({behavior: "smooth", block: "start"});
+    setTab("mail");
     $("mailBody").focus();
+    autoGrow($("mailBody"));
   }
 
   function formatMailItems(raw){
     try {
       const parsed = JSON.parse(raw || "[]");
       if (!Array.isArray(parsed) || parsed.length === 0) return "无附带物品";
-      return parsed.map((x) => (x.id || "?") + " ×" + (x.count || 0)).join("、");
+      return parsed.map((x) => catalogItemName(x.id || "?") + " ×" + (x.count || 0)).join("、");
     } catch (e) { return "物品数据异常"; }
   }
 
@@ -785,14 +1851,15 @@
       body.textContent = m.body || "（无正文）";
       const meta = document.createElement("div");
       meta.className = "meta";
-      meta.textContent = "灵石 " + (m.spirit_stones || 0) + " · " +
-        formatMailItems(m.items_json) + " · 已领 " + (m.claim_count || 0) +
+      meta.textContent = "灵石 " + (m.spirit_stones || 0) + " · 贡献 " +
+        (m.alliance_points || 0) + " · " + formatMailItems(m.items_json) +
+        " · 已领 " + (m.claim_count || 0) +
         " 人 · " + formatTime(m.created_at) +
         (m.expires_at ? (" · 到期 " + formatTime(m.expires_at)) : " · 永久有效");
       const del = document.createElement("button");
       del.className = "btn-danger btn-mini"; del.style.marginTop = "6px";
       del.textContent = "撤回删除";
-      del.addEventListener("click", () => deleteMail(m.id));
+      del.addEventListener("click", () => deleteMail(m.id, del));
       item.appendChild(head); item.appendChild(body); item.appendChild(meta); item.appendChild(del);
       box.appendChild(item);
     }
@@ -817,18 +1884,17 @@
     if (!Number.isInteger(stones) || stones < 0) {
       setState(state, "灵石需为非负整数。", false); return;
     }
+    const points = Number($("mailPoints").value);
+    if (!Number.isInteger(points) || points < 0) {
+      setState(state, "仙盟贡献需为非负整数。", false); return;
+    }
     const days = Number($("mailExpireDays").value);
     if (!Number.isInteger(days) || days < 0 || days > 3650) {
       setState(state, "有效期需为 0~3650 天。", false); return;
     }
-    const items = [];
-    for (const row of $("mailItems").querySelectorAll(".mail-item-row")) {
-      const id = row.querySelector(".mail-item-id").value.trim();
-      const count = Number(row.querySelector(".mail-item-count").value);
-      if (!id || !Number.isInteger(count) || count <= 0) {
-        setState(state, "物品编号不能为空且数量需为正整数。", false); return;
-      }
-      items.push({id: id, count: count});
+    const items = collectMailItems();
+    if (items.length !== selectedMailItems.length) {
+      setState(state, "物品数量需为正整数。", false); return;
     }
     const targetUID = Number($("mailTarget").value) || 0;
     $("sendMailBtn").disabled = true;
@@ -841,13 +1907,15 @@
           title: title,
           body: $("mailBody").value.trim(),
           spirit_stones: stones,
+          alliance_points: points,
           items: items,
           expire_days: days
         })
       });
-      $("mailTitle").value = ""; $("mailBody").value = "";
-      $("mailStones").value = "0"; $("mailExpireDays").value = "7";
-      $("mailItems").replaceChildren();
+      $("mailTitle").value = ""; $("mailBody").value = ""; autoGrow($("mailBody"));
+      $("mailStones").value = "0"; $("mailPoints").value = "0";
+      $("mailExpireDays").value = "7";
+      clearMailItems(false);
       setState(state, "传书已发出，等待同道领取。", true);
       await refreshMailHistory();
     } catch (e) {
@@ -858,8 +1926,9 @@
     }
   }
 
-  async function deleteMail(id){
+  async function deleteMail(id, button){
     if (!confirm("确认撤回第 " + id + " 卷传书？所有未领取记录将一并清除。")) return;
+    if (button) button.disabled = true;
     try {
       await api("/api/admin/mails/delete", {
         method: "POST", body: JSON.stringify({id: id})
@@ -868,7 +1937,172 @@
     } catch (e) {
       alert(e.message);
       if (e.status === 401) handleKeyLost(e.message);
+    } finally {
+      if (button) button.disabled = false;
     }
+  }
+
+  // ---------------- 问题反馈 ----------------
+  function formatFeedbackTime(value){
+    const text = String(value || "");
+    if (!text) return "未记时辰";
+    const d = new Date(text);
+    if (isNaN(d.getTime())) return text;
+    const pad = (n) => String(n).padStart(2, "0");
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) +
+      " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+
+  async function refreshFeedbacks(){
+    if (feedbackBusy) return;
+    const state = $("feedbackState");
+    const button = $("refreshFeedbackBtn");
+    feedbackBusy = true;
+    button.disabled = true;
+    setState(state, "正在整理来函…");
+    try {
+      const status = $("feedbackStatus").value;
+      const data = await api("/api/admin/feedbacks?status=" + encodeURIComponent(status));
+      renderFeedbacks(data.feedbacks || []);
+      setState(state, "共 " + ((data.feedbacks || []).length) + " 封来函。", true);
+    } catch (e) {
+      setState(state, e.message || "反馈暂不可读。", false);
+      if (e.status === 401) handleKeyLost(e.message);
+    } finally {
+      feedbackBusy = false;
+      button.disabled = false;
+    }
+  }
+
+  function renderFeedbacks(list){
+    const box = $("feedbackList");
+    box.replaceChildren();
+    if (list.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "muted"; empty.textContent = "此状态下暂无来函。";
+      box.appendChild(empty);
+      return;
+    }
+    for (const item of list) {
+      const card = document.createElement("div");
+      card.className = "feedback-card";
+      const head = document.createElement("div");
+      head.className = "feedback-head";
+      const cat = document.createElement("span");
+      cat.className = "key-strip";
+      cat.textContent = FEEDBACK_CATEGORY[item.category] || "其他";
+      const status = document.createElement("span");
+      status.className = "state";
+      status.textContent = item.status === "resolved" ? "已处理" : "待处理";
+      status.style.color = item.status === "resolved" ? "var(--jade)" : "var(--cinnabar)";
+      const title = document.createElement("span");
+      title.className = "feedback-title";
+      title.textContent = (item.username || "无名") + " · UID " + item.uid;
+      head.append(cat, status, title);
+      const meta = document.createElement("div");
+      meta.className = "feedback-meta";
+      meta.textContent = "境界：" + (item.realm_name || "—") +
+        " · 当前版本 v" + (item.app_version || "—") +
+        " · 天道第 " + (Number(item.patch_rev) || 0) + " 卷" +
+        " · 平台：" + (item.platform || "—") +
+        " · " + formatFeedbackTime(item.created_at);
+      const body = document.createElement("div");
+      body.className = "feedback-body"; body.textContent = item.content || "";
+      const actions = document.createElement("div");
+      actions.className = "feedback-actions";
+      const toggle = document.createElement("button");
+      toggle.className = "btn-line btn-mini";
+      toggle.textContent = item.status === "resolved" ? "重开待处理" : "标为已处理";
+      toggle.addEventListener("click", () => setFeedbackStatus(item, toggle));
+      const reply = document.createElement("button");
+      reply.className = "btn-jade btn-mini";
+      reply.textContent = "传书答谢";
+      reply.addEventListener("click", () => {
+        if (typeof pickMailTarget === "function") pickMailTarget(item.uid, item.username);
+      });
+      const del = document.createElement("button");
+      del.className = "btn-danger btn-mini";
+      del.textContent = "删除";
+      del.addEventListener("click", () => deleteFeedback(item, del));
+      actions.append(toggle, reply, del);
+      card.append(head, meta, body, actions);
+      box.appendChild(card);
+    }
+  }
+
+  async function setFeedbackStatus(item, button){
+    if (button.disabled) return;
+    const next = item.status === "resolved" ? "open" : "resolved";
+    button.disabled = true;
+    try {
+      await api("/api/admin/feedbacks/status", {
+        method: "POST",
+        body: JSON.stringify({id: item.id, status: next})
+      });
+      await refreshFeedbacks();
+      await refreshOverview();
+    } catch (e) {
+      alert(e.message || "更新状态失败");
+      if (e.status === 401) handleKeyLost(e.message);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function deleteFeedback(item, button){
+    if (!confirm("确认删除 UID " + item.uid + " 的这封反馈？此操作不可恢复。")) return;
+    button.disabled = true;
+    try {
+      await api("/api/admin/feedbacks/delete", {
+        method: "POST", body: JSON.stringify({id: item.id})
+      });
+      await refreshFeedbacks();
+      await refreshOverview();
+    } catch (e) {
+      alert(e.message || "删除失败");
+      if (e.status === 401) handleKeyLost(e.message);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  // 天道榜巡查：管理页以仙籍总表做只读排名，不绕过 /api/leaderboard 的 JWT 鉴权
+  function renderBoard(){
+    const tbody = $("boardRows");
+    if (!tbody) return;
+    const type = $("boardType") ? $("boardType").value : "realm";
+    const list = allUsers.filter((u) => !!u.has_save).slice();
+    if (type === "tower") {
+      list.sort((a, b) => (b.tower_floor || 0) - (a.tower_floor || 0) ||
+        (b.realm_order || 0) - (a.realm_order || 0));
+    } else if (type === "stones") {
+      list.sort((a, b) => parseStones(b.spirit_stones) - parseStones(a.spirit_stones));
+    } else {
+      list.sort((a, b) => (b.realm_order || 0) - (a.realm_order || 0) ||
+        (b.cultivation_xp || 0) - (a.cultivation_xp || 0));
+    }
+    tbody.replaceChildren();
+    const view = list.slice(0, 30);
+    if (view.length === 0) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 7; td.className = "muted"; td.textContent = "暂无已上传云档的修士。";
+      tr.appendChild(td); tbody.appendChild(tr);
+      setState($("boardState"), "已排榜 0 人。", true);
+      return;
+    }
+    view.forEach((u, index) => {
+      const tr = document.createElement("tr");
+      cell(tr, String(index + 1));
+      cell(tr, u.username || "—");
+      cell(tr, String(u.uid));
+      cell(tr, u.realm_name || "—");
+      cell(tr, u.tower_floor ? (u.tower_floor + " 层") : "—");
+      cell(tr, u.spirit_stones || "—");
+      cell(tr, u.save_rev ? ("第 " + u.save_rev + " 卷") : "—");
+      tbody.appendChild(tr);
+    });
+    setState($("boardState"), "已排榜 " + view.length + " 人。", true);
   }
 
   $("verifyBtn").addEventListener("click", verifyKey);
@@ -879,28 +2113,51 @@
     sessionStorage.removeItem(KEY_STORE);
     $("adminKey").value = "";
     expandKey();
-    $("overviewCard").style.display = "none";
     setState($("keyState"), "已清除密钥。", true);
+    $("lastRefresh").textContent = "最后刷新：—";
     allUsers = [];
     $("userRows").replaceChildren();
+    $("boardRows").replaceChildren();
+    $("feedbackList").replaceChildren();
+    $("feedbackBadge").hidden = true;
     populateMailTargets();
-    $("mailItems").replaceChildren();
+    clearMailItems(false);
     $("mailHistory").replaceChildren();
     setState($("mailState"), "请先验证掌教密钥。", false);
     setState($("listState"), "请先验证掌教密钥。", false);
+    setState($("boardState"), "请先验证掌教密钥。", false);
+  });
+  $("tabBar").querySelectorAll(".tab").forEach((b) => {
+    b.addEventListener("click", () => setTab(b.dataset.tab));
   });
   $("createBtn").addEventListener("click", createUser);
   $("copyBtn").addEventListener("click", copyCreated);
   $("refreshBtn").addEventListener("click", refreshUsers);
   $("publishBtn").addEventListener("click", publishPatch);
+  $("publishApkBtn").addEventListener("click", publishAPK);
+  $("patchRev").addEventListener("input", () => { patchRevTouched = true; });
   $("userSearch").addEventListener("input", applyUserView);
   $("userSort").addEventListener("change", applyUserView);
+  $("userOnline").addEventListener("change", applyUserView);
   $("refreshMailBtn").addEventListener("click", refreshMailHistory);
-  $("addMailItemBtn").addEventListener("click", () => addMailItemRow("", "1"));
+  $("clearMailItemsBtn").addEventListener("click", () => clearMailItems(true));
+  $("mailBody").addEventListener("input", () => autoGrow($("mailBody")));
   $("sendMailBtn").addEventListener("click", sendMail);
-  initItemCatalog();
+  $("boardType").addEventListener("change", renderBoard);
+  $("refreshBoardBtn").addEventListener("click", renderBoard);
+  $("feedbackStatus").addEventListener("change", refreshFeedbacks);
+  $("refreshFeedbackBtn").addEventListener("click", refreshFeedbacks);
+  $("saveModalCloseBtn").addEventListener("click", closeSaveEditor);
+  $("saveQuickBtn").addEventListener("click", submitSaveQuick);
+  $("saveJsonBtn").addEventListener("click", submitSaveJson);
+  $("saveFileInput").addEventListener("change", handleSaveFile);
+  $("saveModalMask").addEventListener("click", (e) => {
+    if (e.target === $("saveModalMask")) closeSaveEditor();
+  });
+  initItemPicker();
   populateMailTargets();
-  addMailItemRow("", "1");
+  autoGrow($("mailBody"));
+  setTab(activeTab);
 
   if (adminKey) {
     $("adminKey").value = adminKey;

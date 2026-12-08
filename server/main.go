@@ -21,13 +21,16 @@ const defaultListenAddr = ":28473"
 
 // App 持有后端的全部运行期依赖：SQLite 句柄、签名密钥、发版密钥与两个数据目录。
 type App struct {
-	db         *sqlDB
-	jwtSecret  []byte
-	adminKey   string
-	dataDir    string
-	patchesDir string
+	db          *sqlDB
+	jwtSecret   []byte
+	adminKey    string
+	dataDir     string
+	patchesDir  string
+	releasesDir string
 	// patchMu 串行化补丁发布/撤回与 manifest 原子写回，避免并发发版互相覆盖。
 	patchMu sync.Mutex
+	// apkMu 串行化整包发布/撤回与 apk_release.json 原子写回。
+	apkMu sync.Mutex
 }
 
 // apiResponse 是除 /api/health 之外的统一响应信封。
@@ -52,11 +55,15 @@ func run() error {
 	}
 	dataDir := envOr("JADE_DATA_DIR", "data")
 	patchesDir := envOr("JADE_PATCH_DIR", "patches")
+	releasesDir := envOr("JADE_RELEASE_DIR", "releases")
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return fmt.Errorf("创建数据目录: %w", err)
 	}
 	if err := os.MkdirAll(patchesDir, 0o755); err != nil {
 		return fmt.Errorf("创建补丁目录: %w", err)
+	}
+	if err := os.MkdirAll(releasesDir, 0o755); err != nil {
+		return fmt.Errorf("创建整包目录: %w", err)
 	}
 
 	db, err := openDB(filepath.Join(dataDir, "jade.db"))
@@ -66,11 +73,12 @@ func run() error {
 	defer db.Close()
 
 	app := &App{
-		db:         db,
-		jwtSecret:  []byte(jwtSecret),
-		adminKey:   strings.TrimSpace(os.Getenv("JADE_ADMIN_KEY")),
-		dataDir:    dataDir,
-		patchesDir: patchesDir,
+		db:          db,
+		jwtSecret:   []byte(jwtSecret),
+		adminKey:    strings.TrimSpace(os.Getenv("JADE_ADMIN_KEY")),
+		dataDir:     dataDir,
+		patchesDir:  patchesDir,
+		releasesDir: releasesDir,
 	}
 	if _, err := app.loadManifest(); err != nil {
 		return fmt.Errorf("初始化补丁清单: %w", err)
@@ -93,7 +101,8 @@ func run() error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("[jade-server] 监听 %s，数据目录 %s，补丁目录 %s", addr, dataDir, patchesDir)
+		log.Printf("[jade-server] 监听 %s，数据目录 %s，补丁目录 %s，整包目录 %s",
+			addr, dataDir, patchesDir, releasesDir)
 		errCh <- srv.ListenAndServe()
 	}()
 
@@ -128,9 +137,14 @@ func (a *App) routes() *http.ServeMux {
 	mux.HandleFunc("/api/ping", a.auth(a.handlePing))
 	mux.HandleFunc("/api/mail/list", a.auth(a.handleMailList))
 	mux.HandleFunc("/api/mail/claim", a.auth(a.handleMailClaim))
+	mux.HandleFunc("/api/mail/delete", a.auth(a.handleMailDelete))
+	mux.HandleFunc("/api/feedback", a.auth(a.handleSubmitFeedback))
 	mux.HandleFunc("/api/version", a.handleVersion)
 	mux.HandleFunc("/patches/", a.handlePatchFile)
+	mux.HandleFunc("/releases/", a.handleReleaseFile)
 	mux.HandleFunc("/api/admin/publish_patch", a.handlePublishPatch)
+	mux.HandleFunc("/api/admin/publish_apk", a.handlePublishAPK)
+	mux.HandleFunc("/api/admin/apk/delete", a.handleAdminAPKDelete)
 	mux.HandleFunc("/api/admin/patches/delete", a.handleAdminPatchDelete)
 	mux.HandleFunc("/api/admin/patches/", a.handleAdminPatchDeleteByPath)
 	mux.HandleFunc("/api/admin/overview", a.handleAdminOverview)
@@ -138,8 +152,12 @@ func (a *App) routes() *http.ServeMux {
 	mux.HandleFunc("/api/admin/mails/delete", a.handleAdminMailDelete)
 	mux.HandleFunc("/api/admin/users", a.handleAdminUsers)
 	mux.HandleFunc("/api/admin/users/reset_password", a.handleAdminResetPassword)
+	mux.HandleFunc("/api/admin/users/leaderboard_ban", a.handleAdminLeaderboardBan)
 	mux.HandleFunc("/api/admin/users/delete", a.handleAdminDeleteUser)
 	mux.HandleFunc("/api/admin/users/", a.handleAdminUserByPath)
+	mux.HandleFunc("/api/admin/feedbacks", a.handleAdminFeedbacks)
+	mux.HandleFunc("/api/admin/feedbacks/status", a.handleAdminFeedbackStatus)
+	mux.HandleFunc("/api/admin/feedbacks/delete", a.handleAdminFeedbackDelete)
 	mux.HandleFunc("/admin", a.handleAdminPage)
 	mux.HandleFunc("/admin/", a.handleAdminPage)
 	return mux

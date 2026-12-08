@@ -15,7 +15,7 @@ var _right_col: VBoxContainer
 ## 竖屏整页滚动容器：450×800 且 1.20 大字时，六块内容必然超出可视区
 var _compact_scroll: ScrollContainer
 var _compact_box: VBoxContainer
-var _region_row: GridContainer
+var _region_row: HBoxContainer
 ## 秘境页签的横滑容器：竖屏 8 个秘境压成一行，省掉约 180px 垂直空间
 var _region_scroll: ScrollContainer
 var _battle_panel: PanelContainer
@@ -66,7 +66,35 @@ func _ready() -> void:
 
 ## 秘境战斗判定（严格排除镇魔塔）：所有实时状态读点共用此守卫
 func _realm_fighting() -> bool:
-	return CombatEngine.is_active() and not CombatEngine.is_tower_mode()
+	return _engine_has("is_active") and bool(CombatEngine.call("is_active")) \
+		and not _engine_tower_mode()
+
+
+## 跨 AutoLoad 版本差：核心引擎方法缺位时一律按安全默认值返回，不让面板下方断链。
+func _engine_has(method: String) -> bool:
+	return CombatEngine != null and CombatEngine.has_method(method)
+
+
+func _engine_tower_mode() -> bool:
+	return bool(CombatEngine.call("is_tower_mode")) if _engine_has("is_tower_mode") else false
+
+
+func _engine_current_enemy() -> EnemyData:
+	if not _engine_has("get_current_enemy"):
+		return null
+	var value: Variant = CombatEngine.call("get_current_enemy")
+	return value as EnemyData if value is EnemyData else null
+
+
+func _engine_log_lines() -> Array:
+	if not _engine_has("get_log_lines"):
+		return []
+	var value: Variant = CombatEngine.call("get_log_lines")
+	return value if value is Array else []
+
+
+func _engine_active() -> bool:
+	return _engine_has("is_active") and bool(CombatEngine.call("is_active"))
 
 
 func _process(_delta: float) -> void:
@@ -81,7 +109,7 @@ func _process(_delta: float) -> void:
 		return
 	var stats := GameState.get_player_stats()
 	var player_interval := maxf(0.5, float(stats["interval"]))
-	var enemy := CombatEngine.get_current_enemy()
+	var enemy := _engine_current_enemy()
 	var enemy_ratio := 0.0
 	if enemy != null:
 		enemy_ratio = clampf(CombatEngine.enemy_timer / maxf(0.5, enemy.attack_interval), 0.0, 1.0)
@@ -89,7 +117,7 @@ func _process(_delta: float) -> void:
 	_stage.set_charge(
 		clampf(CombatEngine.player_timer / player_interval, 0.0, 1.0), enemy_ratio)
 	# 连胜计数实时跳动；「切换目标」待确认时不能被连胜文本覆盖
-	var current_enemy := CombatEngine.get_current_enemy()
+	var current_enemy := _engine_current_enemy()
 	if current_enemy != null and _preview_enemy_id == current_enemy.id:
 		var streak_text := "连胜 %d 场" % CombatEngine.win_streak
 		if _start_button.text != streak_text:
@@ -157,25 +185,28 @@ func _build() -> void:
 
 	# ---- 秘境页签：始终放进横向滚动容器。
 	# 竖屏 = 一行横滑（8 个秘境不再吃 4 行高度），宽屏 = 2 列网格（见 _apply_layout）。
-	_region_scroll = ThemeBuilder.GuardedScrollContainer.new()
+	_region_scroll = ThemeBuilder.scroll_container()
 	_region_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	_region_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_region_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ThemeBuilder.style_scrollbar(_region_scroll.get_h_scroll_bar())
 	_right_col.add_child(_region_scroll)
-	_region_row = GridContainer.new()
-	_region_row.columns = 2
-	_region_row.add_theme_constant_override("h_separation", 6)
-	_region_row.add_theme_constant_override("v_separation", 6)
-	_region_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_region_row = HBoxContainer.new()
+	_region_row.add_theme_constant_override("separation", 6)
+	_region_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_region_scroll.add_child(_region_row)
 	for region_key in DataRegistry.regions.keys():
 		var region: Dictionary = DataRegistry.regions[region_key]
 		var rid := String(region.get("id", ""))
 		var tag := String(region.get("tag", ""))
 		var required_tier := int(region.get("required_tier", 0))
-		var region_button := ThemeBuilder.small_button("%s [%s]" % [String(region.get("name", rid)), tag])
-		region_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var region_text := "%s [%s]" % [String(region.get("name", rid)), tag]
+		var region_button := ThemeBuilder.small_button(region_text)
+		region_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		# 横滑按钮按完整文本定宽；clip_text 不参与最小宽，必须显式给足文字空间。
+		var region_w := ceilf(float(region_text.length()) * 13.0
+			* ThemeBuilder.font_scale) + 28.0
+		region_button.custom_minimum_size = Vector2(maxf(112.0, region_w),
+			ThemeBuilder.TOUCH_MIN)
 		ThemeBuilder.apply_font_size(region_button, ThemeBuilder.FONT_CAPTION)
 		var region_lock := _region_lock_reason(rid)
 		required_tier = int(region.get("required_tier", 0))
@@ -345,7 +376,7 @@ func _build() -> void:
 		ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_TEXT_DIM)
 	ThemeBuilder.apply_font_size(_log_empty_label, ThemeBuilder.FONT_CAPTION)
 	_log_box.add_child(_log_empty_label)
-	for line in CombatEngine.get_log_lines():
+	for line in _engine_log_lines():
 		_append_log_line(line)
 
 	# 竖屏滚动容器：舞台 / 选怪 / 战斗卡 / 自动应对 / 纪要依次落入，窄屏下整页可滚，
@@ -397,10 +428,7 @@ func _apply_layout(workspace_width: float) -> void:
 			else Control.SIZE_EXPAND_FILL
 	if _compact_scroll != null:
 		_compact_scroll.visible = compact
-	# 秘境共 8 个：竖屏排成 1 行横滑（8 列），宽屏回到 2 列网格。
-	# 3 列在 450 宽 + 1.20 大字档会把「星陨古墟 [金丹]」顶出卡片，故竖屏不做多列。
-	if _region_row != null:
-		_region_row.columns = 8 if compact else 2
+	# 秘境区域始终单行横滑：按钮按完整文本自适应宽度，绝不压成「锁 ·」。
 	if compact:
 		# 竖屏保持原单列：舞台 → 选择 → 详情 → 自动应对 → 纪要
 		_stack_nodes(_compact_box, [
@@ -482,6 +510,7 @@ func _connect_signals() -> void:
 	EventBus.combat_log.connect(_on_combat_log)
 	EventBus.combat_started.connect(_on_combat_started)
 	EventBus.combat_stopped.connect(_on_combat_stopped)
+	EventBus.combat_enemy_defeated.connect(_on_combat_enemy_defeated)
 	EventBus.inventory_changed.connect(_refresh_auto_stock)
 	EventBus.stats_changed.connect(_refresh_stats)
 	EventBus.equipment_changed.connect(_refresh_stats)
@@ -503,8 +532,10 @@ func refresh_all() -> void:
 	_refresh_threshold_label()
 	_refresh_region_highlight()
 	_refresh_enemy_tabs()
+	if _stage != null:
+		_stage.set_map_title(_current_region_title())
 	# 双向隔离：镇魔塔战斗不把塔妖将写进秘境信息卡，走选中秘境妖兽静态预览
-	var enemy := CombatEngine.get_current_enemy() if _realm_fighting() else null
+	var enemy := _engine_current_enemy() if _realm_fighting() else null
 	if enemy != null:
 		_apply_enemy_header(enemy)
 		_set_enemy_lock_hint("")
@@ -551,7 +582,7 @@ func _show_enemy_detail() -> void:
 		preview_id = GameState.selected_enemy_id
 	var enemy := DataRegistry.get_enemy(preview_id)
 	if enemy == null and _realm_fighting():
-		enemy = CombatEngine.get_current_enemy()
+		enemy = _engine_current_enemy()
 	if enemy == null:
 		return
 	if AudioManager != null:
@@ -590,7 +621,8 @@ func _show_enemy_detail() -> void:
 				ThemeBuilder.format_item_grade_bbcode(item_id), range_text, chance],
 			"desc": "击败后按概率掉落。",
 		})
-	var egrade: Dictionary = DataRegistry.get_enemy_grade(enemy.id)
+	var egrade: Dictionary = DataRegistry.get_enemy_grade(enemy.id) \
+		if DataRegistry != null and DataRegistry.has_method("get_enemy_grade") else {}
 	BottomSheet.show_text(enemy.display_name, rows,
 		ThemeBuilder.get_material_grade_color(int(egrade.get("tier", 1))) \
 			if not egrade.is_empty() else ThemeBuilder.COLOR_TEXT)
@@ -601,7 +633,7 @@ func _apply_enemy_header(enemy: EnemyData) -> void:
 	if enemy == null:
 		return
 	_enemy_name_label.text = enemy.display_name
-	ThemeBuilder.apply_enemy_grade_style(_enemy_name_label, enemy.id)
+	ThemeBuilder.apply_enemy_name_style(_enemy_name_label, enemy.is_boss)
 	if _enemy_boss_chip != null:
 		_enemy_boss_chip.visible = enemy.is_boss
 	var stat_text := "气血 %s · 攻击 %s · 防御 %s · 间隔 %.1fs" % [
@@ -696,7 +728,7 @@ func _region_lock_reason(region_id: String) -> String:
 func _refresh_buttons() -> void:
 	# 镇魔塔战斗期间保持「未进秘境」按钮态（进入可点 / 撤出禁用）
 	var in_combat := _realm_fighting()
-	var current_enemy := CombatEngine.get_current_enemy() if in_combat else null
+	var current_enemy := _engine_current_enemy() if in_combat else null
 	var switching := in_combat and current_enemy != null \
 		and _preview_enemy_id != "" and _preview_enemy_id != current_enemy.id
 	var preview_id := _preview_enemy_id if _preview_enemy_id != "" \
@@ -790,7 +822,6 @@ func _rebuild_enemy_tabs() -> void:
 		# 三格均分 + 省略号 + 6px 内边距：妖兽名再长也严格落在卡片内宽
 		ThemeBuilder.clip_button_text(button, tab_text)
 		ThemeBuilder.tighten_button_padding(button, 4.0)
-		ThemeBuilder.apply_enemy_grade_style(button, enemy.id)
 		button.pressed.connect(_on_enemy_tab_pressed.bind(enemy.id))
 		_enemy_tabs.add_child(button)
 		_enemy_buttons[enemy.id] = button
@@ -800,12 +831,31 @@ func _rebuild_enemy_tabs() -> void:
 
 	# 动态重建后补挂触控约定（按钮 PASS + 14px 滑动守卫）
 	ThemeBuilder.prepare_touch(_enemy_tabs)
+func _current_region_title() -> String:
+	var rid := String(GameState.selected_region_id)
+	var region: Dictionary = DataRegistry.regions.get(rid, {})
+	return String(region.get("name", "秘境历练"))
+
+
 func _refresh_region_highlight() -> void:
 	for rid in _region_buttons.keys():
 		var button: Button = _region_buttons[rid]
+		var region: Dictionary = DataRegistry.regions.get(String(rid), {})
+		var region_name := String(region.get("name", rid))
+		var tag := String(region.get("tag", ""))
 		var region_lock := _region_lock_reason(String(rid))
-		button.disabled = region_lock != ""
-		button.tooltip_text = "可挑战" if region_lock == "" else region_lock
+		var locked := region_lock != ""
+		var tab_text := "%s [%s]" % [region_name, tag]
+		if button.text != tab_text:
+			button.text = tab_text
+		ThemeBuilder.clip_button_text(button, tab_text)
+		button.disabled = locked
+		button.tooltip_text = region_lock if locked else "可挑战"
+		if locked:
+			button.add_theme_color_override("font_disabled_color",
+				ThemeBuilder.COLOR_TEXT_DIM)
+		else:
+			button.remove_theme_color_override("font_disabled_color")
 		var active := String(rid) == GameState.selected_region_id
 		button.add_theme_stylebox_override("normal", _tab_style(active))
 		button.add_theme_stylebox_override("hover", _tab_style(active))
@@ -863,15 +913,32 @@ func _on_region_pressed(region_id: String) -> void:
 func _refresh_enemy_tabs() -> void:
 	var selected := GameState.selected_enemy_id
 	# 镇魔塔战斗不改秘境页签选中（防串显镇塔妖将）
-	if _realm_fighting() and CombatEngine.get_current_enemy() != null:
-		selected = CombatEngine.get_current_enemy().id
+	if _realm_fighting() and _engine_current_enemy() != null:
+		selected = _engine_current_enemy().id
 	for enemy_id in _enemy_buttons.keys():
 		var button: Button = _enemy_buttons[enemy_id]
+		var enemy := DataRegistry.get_enemy(String(enemy_id))
+		var enemy_name := String(enemy.display_name) if enemy != null else String(enemy_id)
+		var lock_reason := _enemy_lock_reason(String(enemy_id))
+		var locked := lock_reason != ""
+		var tab_text := ("锁 · %s" % enemy_name) if locked else enemy_name
+		if button.text != tab_text:
+			button.text = tab_text
+		button.disabled = locked
+		button.tooltip_text = lock_reason if locked else "可挑战"
+		ThemeBuilder.clip_button_text(button)
+		if locked:
+			button.add_theme_color_override("font_disabled_color",
+				ThemeBuilder.COLOR_TEXT_DIM)
+		else:
+			button.remove_theme_color_override("font_disabled_color")
 		var active := String(enemy_id) == selected
 		button.add_theme_stylebox_override("normal", _tab_style(active))
 		button.add_theme_stylebox_override("hover", _tab_style(active))
 		button.add_theme_color_override("font_color",
-			ThemeBuilder.COLOR_JADE if active else ThemeBuilder.COLOR_TEXT_DIM)
+			ThemeBuilder.COLOR_JADE if active else ThemeBuilder.COLOR_TEXT_TITLE)
+		button.add_theme_color_override("font_hover_color",
+			ThemeBuilder.COLOR_JADE if active else ThemeBuilder.COLOR_TEXT_TITLE)
 
 
 func _tab_style(active: bool) -> StyleBoxFlat:
@@ -894,7 +961,7 @@ func _tab_style(active: bool) -> StyleBoxFlat:
 
 ## 只收秘境战报（镇魔塔战报由塔纪要缓冲承接，不混入秘境纪要）
 func _on_combat_log(line: String) -> void:
-	if CombatEngine.is_tower_mode():
+	if _engine_tower_mode():
 		return
 	_append_log_line(line)
 
@@ -942,7 +1009,7 @@ func _on_enemy_tab_pressed(enemy_id: String) -> void:
 	GameState.selected_enemy_id = enemy_id
 	_refresh_enemy_tabs()
 	_refresh_buttons()
-	if CombatEngine.is_active() and CombatEngine.is_tower_mode():
+	if _engine_active() and _engine_tower_mode():
 		# 镇魔塔冲层中点秘境妖兽：自动撤出镇魔塔转战（防双战冲突）
 		CombatEngine.stop_combat("转战秘境")
 		EventBus.toast.emit("已撤出镇魔塔，转战秘境")
@@ -966,17 +1033,22 @@ func _on_start_pressed() -> void:
 		return
 	# 战斗中点「切换目标」：重置单目标连胜后以预览目标重开战斗
 	if _realm_fighting():
-		var current_enemy := CombatEngine.get_current_enemy()
+		var current_enemy := _engine_current_enemy()
 		if current_enemy == null or current_enemy.id == target_id:
 			return
 		CombatEngine.win_streak = 0
 		GameState.selected_enemy_id = target_id
 		CombatEngine.start_combat(target_id)
-		EventBus.toast.emit("已切换目标：%s" % DataRegistry.get_enemy_name(target_id))
+		var enemy_name := target_id
+		if DataRegistry.has_method("get_enemy_name"):
+			enemy_name = String(DataRegistry.call("get_enemy_name", target_id))
+		elif DataRegistry.get_enemy(target_id) != null:
+			enemy_name = DataRegistry.get_enemy(target_id).display_name
+		EventBus.toast.emit("已切换目标：%s" % enemy_name)
 		refresh_all()
 		return
 	# 镇魔塔冲层中点「开始历练」：自动撤出镇魔塔转战秘境（防双战冲突与状态串扰）
-	if CombatEngine.is_active() and CombatEngine.is_tower_mode():
+	if _engine_active() and _engine_tower_mode():
 		CombatEngine.stop_combat("转战秘境")
 		EventBus.toast.emit("已撤出镇魔塔，转战秘境")
 	GameState.selected_enemy_id = target_id
@@ -992,6 +1064,11 @@ func _on_stop_pressed() -> void:
 func _on_visibility_changed() -> void:
 	set_process(is_visible_in_tree())
 	if is_visible_in_tree():
+		# 竖屏首次打开 / 热更后重进兜底：即使 LayoutChanged 早于建面板，也强制单列归位
+		var width := float(EventBus.get("workspace_width"))
+		if width <= 0.0:
+			width = get_viewport().get_visible_rect().size.x
+		_apply_layout(width)
 		_request_fit()
 		if _is_dirty:
 			_is_dirty = false
@@ -1014,17 +1091,17 @@ func _on_combat_updated(payload: Dictionary) -> void:
 	if not bool(payload.get("active", false)):
 		refresh_all()
 		return
-	var live := CombatEngine.get_current_enemy()
+	var live := _engine_current_enemy()
 	var preview_enemy := DataRegistry.get_enemy(_preview_enemy_id) \
 		if _preview_enemy_id != "" else null
 	if preview_enemy != null and (live == null or preview_enemy.id != live.id):
 		# 战斗中预览其它目标：信息卡保持预览名，舞台仍显示实时交战敌人
 		_enemy_name_label.text = preview_enemy.display_name
-		ThemeBuilder.apply_enemy_grade_style(_enemy_name_label, preview_enemy.id)
+		ThemeBuilder.apply_enemy_name_style(_enemy_name_label, preview_enemy.is_boss)
 	else:
 		_enemy_name_label.text = String(payload.get("enemy_name", "无"))
 		if live != null:
-			ThemeBuilder.apply_enemy_grade_style(_enemy_name_label, live.id)
+			ThemeBuilder.apply_enemy_name_style(_enemy_name_label, live.is_boss)
 	if _enemy_boss_chip != null:
 		_enemy_boss_chip.visible = live != null and live.is_boss
 	_refresh_enemy_tabs()
@@ -1035,6 +1112,26 @@ func _on_combat_started(enemy_id: String) -> void:
 	_refresh_buttons()
 	_refresh_enemy_tabs()
 	refresh_all()
+
+
+## 击败信号先于 GameState 落账发出：延后一帧再按最新解锁态刷新按钮，
+## 只改文本 / disabled / 样式，不重建面板，不打断当前战斗演出与纪要。
+func _on_combat_enemy_defeated(_enemy_id: String, _loot: Dictionary) -> void:
+	if not is_visible_in_tree():
+		_is_dirty = true
+		return
+	call_deferred("_refresh_unlock_controls")
+
+
+func _refresh_unlock_controls() -> void:
+	if not is_visible_in_tree():
+		_is_dirty = true
+		return
+	_refresh_region_highlight()
+	_refresh_enemy_tabs()
+	_refresh_buttons()
+	if not _realm_fighting():
+		_show_selected_preview()
 
 
 func _on_layout_changed(_mode: int, _vp_size: Vector2, workspace_width: float) -> void:

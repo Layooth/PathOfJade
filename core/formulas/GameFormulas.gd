@@ -87,7 +87,7 @@ static func xp_for_level(level: int) -> float:
 	return total
 
 
-## 与 xp_for_level 等价的语义别名，便于外部按“累计经验”理解
+## 与 xp_for_level 等价的语义别名，便于外部按"累计经验"理解
 static func get_total_exp_for_level(level: int) -> float:
 	return xp_for_level(level)
 
@@ -575,4 +575,80 @@ static func format_number(value: float) -> String:
 		if count % 3 == 0 and i > 0:
 			out = "," + out
 	return ("-" if rounded < 0 else "") + out
+
+
+# ---------------------------------------------------------------- 本地时区时间
+## 设备当前时区相对 UTC 的偏移（秒）。Time.get_time_zone_from_system().bias 单位为分钟，
+## 东八区返回 480；夏令时设备由系统自行折算，禁止再写死 +8。
+static func local_timezone_offset_seconds() -> int:
+	var zone := Time.get_time_zone_from_system()
+	return int(zone.get("bias", 0)) * 60
+
+
+## Unix 秒 → 设备本地时区的「YYYY-MM-DD HH:MM」；with_year=false 时输出「MM-DD HH:MM」。
+static func format_local_unix(unix_time: int, with_year: bool = true) -> String:
+	if unix_time <= 0:
+		return ""
+	var dt := Time.get_datetime_dict_from_unix_time(
+		unix_time + local_timezone_offset_seconds())
+	if with_year:
+		return "%04d-%02d-%02d %02d:%02d" % [int(dt.get("year", 0)),
+			int(dt.get("month", 0)), int(dt.get("day", 0)),
+			int(dt.get("hour", 0)), int(dt.get("minute", 0))]
+	return "%02d-%02d %02d:%02d" % [int(dt.get("month", 0)),
+		int(dt.get("day", 0)), int(dt.get("hour", 0)), int(dt.get("minute", 0))]
+
+
+## 服务端时间统一解析：Unix 秒（数字/数字字符串）或 RFC3339 UTC/带偏移字符串 → Unix 秒。
+## 无法解析时返回 -1，调用方保留旧文本，避免把历史自定义时间改坏。
+static func parse_server_unix(value: Variant) -> int:
+	if typeof(value) == TYPE_INT:
+		return int(value)
+	if typeof(value) == TYPE_FLOAT:
+		return int(value)
+	var raw := str(value).strip_edges()
+	if raw == "":
+		return -1
+	if raw.is_valid_int() and raw.length() >= 9:
+		return int(raw)
+	# JSON 数字可能被 parse 成 float，再被 str() 成「1765000000.0」；按数字字符串兼容
+	if raw.is_valid_float() and raw.length() >= 9:
+		return int(float(raw))
+	var t_pos := raw.find("T")
+	if t_pos <= 0:
+		return -1
+	var date_part := raw.substr(0, t_pos)
+	var time_part := raw.substr(t_pos + 1)
+	var offset_seconds := 0
+	if time_part.ends_with("Z") or time_part.ends_with("z"):
+		time_part = time_part.substr(0, time_part.length() - 1)
+	else:
+		var sign_pos := time_part.find("+")
+		if sign_pos < 0:
+			sign_pos = time_part.find("-", 1)
+		if sign_pos >= 0:
+			var offset_text := time_part.substr(sign_pos + 1)
+			var off_h := int(offset_text.substr(0, 2)) if offset_text.length() >= 2 else 0
+			var off_m := int(offset_text.substr(3, 2)) if offset_text.length() >= 5 else 0
+			offset_seconds = off_h * 3600 + off_m * 60
+			if time_part[sign_pos] == "-":
+				offset_seconds = -offset_seconds
+			time_part = time_part.substr(0, sign_pos)
+	if time_part.length() < 5:
+		return -1
+	var stamp := Time.get_unix_time_from_datetime_string(
+		date_part + "T" + time_part.substr(0, 5) + ":00")
+	if stamp <= 0:
+		return -1
+	return stamp - offset_seconds
+
+
+## 服务端时间 → 设备本地时区字符串；解析失败时原样返回，空值返回空串。
+static func format_local_server_time(value: Variant, with_year: bool = true) -> String:
+	var raw := str(value).strip_edges()
+	var stamp := parse_server_unix(value)
+	if stamp <= 0:
+		return raw
+	var formatted := format_local_unix(stamp, with_year)
+	return formatted if formatted != "" else raw
 

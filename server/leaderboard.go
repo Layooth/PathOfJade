@@ -59,6 +59,13 @@ func newLeaderboardCache() *leaderboardCache {
 	}
 }
 
+func (a *App) invalidateLeaderboardCache() {
+	lbCache.mu.Lock()
+	lbCache.entries = map[string][]leaderboardEntry{}
+	lbCache.stamp = map[string]time.Time{}
+	lbCache.mu.Unlock()
+}
+
 // lbCache 包级单例：随进程常驻，RWMutex 保证并发读写安全。
 var lbCache = newLeaderboardCache()
 
@@ -136,7 +143,7 @@ func (a *App) queryLeaderboard(lbType string, limit int) []leaderboardEntry {
 SELECT cs.user_id, u.username, cs.realm_name, cs.realm_order,
        cs.cultivation_xp, cs.tower_floor, cs.spirit_stones, cs.updated_at
 FROM cloud_saves cs
-INNER JOIN users u ON u.id = cs.user_id
+INNER JOIN users u ON u.id = cs.user_id AND u.leaderboard_banned = 0
 ORDER BY `+order+`
 LIMIT ?`, limit)
 	if err != nil {
@@ -155,6 +162,9 @@ LIMIT ?`, limit)
 		e.Rank = rank
 		entries = append(entries, e)
 	}
+	if err := rows.Err(); err != nil {
+		return []leaderboardEntry{}
+	}
 	return entries
 }
 
@@ -171,7 +181,9 @@ func (a *App) myLeaderboardRank(lbType string, uid int64) leaderboardEntry {
 	err := a.db.QueryRow(`
 SELECT cs.realm_name, cs.realm_order, cs.cultivation_xp, cs.tower_floor,
        cs.spirit_stones, cs.updated_at
-FROM cloud_saves cs WHERE cs.user_id = ?`, uid).
+FROM cloud_saves cs
+INNER JOIN users u ON u.id = cs.user_id AND u.leaderboard_banned = 0
+WHERE cs.user_id = ?`, uid).
 		Scan(&realmName, &realmOrder, &cultXP, &towerFloor, &stones, &updatedAt)
 	if err == sql.ErrNoRows {
 		return e // rank 0：尚未上传云存档
@@ -200,6 +212,7 @@ func (a *App) calcRank(lbType string, me leaderboardEntry) int64 {
 	case lbTower:
 		err = a.db.QueryRow(`
 SELECT COUNT(*) FROM cloud_saves cs
+INNER JOIN users u ON u.id = cs.user_id AND u.leaderboard_banned = 0
 WHERE cs.tower_floor > ?
    OR (cs.tower_floor = ? AND cs.realm_order > ?)
    OR (cs.tower_floor = ? AND cs.realm_order = ? AND cs.updated_at < ?)`,
@@ -209,6 +222,7 @@ WHERE cs.tower_floor > ?
 		my := parseSpiritStones(me.SpiritStones)
 		err = a.db.QueryRow(`
 SELECT COUNT(*) FROM cloud_saves cs
+INNER JOIN users u ON u.id = cs.user_id AND u.leaderboard_banned = 0
 WHERE `+stonesValueExpr+` > ?
    OR (`+stonesValueExpr+` = ? AND cs.realm_order > ?)
    OR (`+stonesValueExpr+` = ? AND cs.realm_order = ? AND cs.updated_at < ?)`,
@@ -216,6 +230,7 @@ WHERE `+stonesValueExpr+` > ?
 	default: // realm
 		err = a.db.QueryRow(`
 SELECT COUNT(*) FROM cloud_saves cs
+INNER JOIN users u ON u.id = cs.user_id AND u.leaderboard_banned = 0
 WHERE cs.realm_order > ?
    OR (cs.realm_order = ? AND cs.cultivation_xp > ?)
    OR (cs.realm_order = ? AND cs.cultivation_xp = ? AND cs.updated_at < ?)`,

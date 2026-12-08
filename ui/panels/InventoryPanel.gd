@@ -10,9 +10,21 @@ const FILTERS: Array = [
 ]
 ## 装备 / 卸下 / 服用 / 出售：150ms 操作冷却，快速连点不会在同一个状态快照上重复结算
 const ACTION_COOLDOWN_MS: int = 150
+## 物格分区：角标内缩 5px；底部信息 46px + 6px 呼吸留白。
+const CELL_BADGE_INSET: float = 5.0
+const CELL_BADGE_H: float = 20.0
+const CELL_INFO_H: float = 46.0
+const CELL_BOTTOM_PAD: float = 6.0
+## 二级筛选固定胶囊：450 竖屏 6 个满行、4 个左对齐，切分类不改变宽高。
+const GRADE_BTN_W: float = 64.0
+const GRADE_BTN_H: float = 44.0
 
 var _filter: String = "all"
 var _filter_buttons: Dictionary = {}
+## 品阶 / 品质紧凑筛选：all / q2 / q1 / q0 或 all / g1~g5。
+var _grade_filter: String = "all"
+var _grade_filter_buttons: Dictionary = {}
+var _grade_options_sig: String = ""
 var _list_box: GridContainer
 var _list_scroll: ScrollContainer
 var _empty_state: CenterContainer
@@ -22,14 +34,14 @@ var _stats_label: Label
 var _body: BoxContainer
 var _left_col: VBoxContainer
 var _right_col: VBoxContainer
-## COMPACT 整页一体化滚动：头部卡片/法宝/分栏/批量栏/物格全在一张滚动页里
+## COMPACT 整页一体化滚动：头部卡片/分栏/品阶筛选/物格全在一张滚动页里
 var _page_scroll: ScrollContainer
 var _page_box: VBoxContainer
 var _header: PanelContainer
 var _equip_panel: PanelContainer
 var _stats_panel: PanelContainer
 var _filter_row: BoxContainer
-var _action_row: BoxContainer
+var _grade_filter_row: BoxContainer
 var _detail_panel: PanelContainer
 var _detail_box: VBoxContainer
 var _selected_item_id: String = ""
@@ -54,6 +66,12 @@ var _detail_queued: bool = false
 var _is_dirty: bool = false
 ## 上一次有效操作的时间戳：同一帧 / 连点内只结算一次
 var _action_lock_ms: int = 0
+## 当前详情弹窗的物品与状态快照：库存变化时据此原位刷新「持有」与出售数量上限。
+var _sheet_item_id: String = ""
+var _sheet_quality: int = -2
+var _sheet_last_sig: String = ""
+## 自定义出售数量（详情弹窗内保持，不因后台产出刷新而跳回 1）
+var _sheet_sell_qty: int = 1
 
 ## 一键化灵：过时低阶材料折算灵石
 var _dissolve_button: Button
@@ -102,6 +120,18 @@ func _build() -> void:
 	_count_label = ThemeBuilder.dim_label("", ThemeBuilder.FONT_CAPTION)
 	title_row.add_child(_count_label)
 	title_row.add_child(ThemeBuilder.expander())
+	# 顶部紧凑工具栏：与仙盟传书「刷新 / 清已领」同排同高，不再占用整行。
+	_dissolve_button = ThemeBuilder.small_button("化灵")
+	_smelt_button = ThemeBuilder.small_button("熔炼")
+	for btn in [_dissolve_button, _smelt_button]:
+		var b := btn as Button
+		b.custom_minimum_size = Vector2(0, ThemeBuilder.TOUCH_MIN)
+		b.size_flags_horizontal = Control.SIZE_SHRINK_END
+		b.focus_mode = Control.FOCUS_NONE
+		ThemeBuilder.apply_font_size(b, ThemeBuilder.FONT_CAPTION)
+		title_row.add_child(b)
+	_dissolve_button.pressed.connect(_on_dissolve_pressed)
+	_smelt_button.pressed.connect(_on_smelt_pressed)
 	var help := ThemeBuilder.create_help_button(_show_help)
 	help.custom_minimum_size = Vector2(44, 44)
 	help.tooltip_text = "储物袋规则"
@@ -137,21 +167,12 @@ func _build() -> void:
 		filter_row.add_child(button)
 		_filter_buttons[key] = button
 
-	# ---- 第 2 行 · 常驻二等分批量操作栏（任意分页都常驻，绝不显隐改变布局）
-	var action_row := ThemeBuilder.hbox(8)
-	_action_row = action_row
-	_right_col.add_child(action_row)
-	_dissolve_button = ThemeBuilder.button("一键化灵")
-	_smelt_button = ThemeBuilder.button("批量熔炼")
-	for btn in [_dissolve_button, _smelt_button]:
-		var b := btn as Button
-		b.custom_minimum_size = Vector2(0, ThemeBuilder.TOUCH_MIN)
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.focus_mode = Control.FOCUS_NONE
-		ThemeBuilder.apply_font_size(b, ThemeBuilder.FONT_BODY_SUB)
-		action_row.add_child(b)
-	_dissolve_button.pressed.connect(_on_dissolve_pressed)
-	_smelt_button.pressed.connect(_on_smelt_pressed)
+	# ---- 第 2 行 · 紧凑品阶 / 品质筛选胶囊（单行，按当前页可用项动态生成）
+	var grade_row := ThemeBuilder.hbox(6)
+	_grade_filter_row = grade_row
+	grade_row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	grade_row.custom_minimum_size = Vector2(0, ThemeBuilder.TOUCH_MIN)
+	_right_col.add_child(grade_row)
 
 	# ---- 详情卡：固定高度槽位（始终占位），选中/切页都不会把列表往下推
 	_detail_panel = ThemeBuilder.card_panel(ThemeBuilder.COLOR_CARD_DEEP, ThemeBuilder.COLOR_BORDER, 12, 10)
@@ -216,7 +237,7 @@ func _apply_width(workspace_width: float) -> void:
 		_reparent(_header, _body_owner_root())
 		_reparent(_body, _body_owner_root())
 		_reparent(_filter_row, _right_col)
-		_reparent(_action_row, _right_col)
+		_reparent(_grade_filter_row, _right_col)
 		_reparent(_detail_panel, _right_col)
 		_reparent(_list_scroll, _right_col)
 		_reparent(_list_box, _list_scroll)
@@ -229,7 +250,7 @@ func _apply_width(workspace_width: float) -> void:
 		_page_scroll.visible = true
 		_reparent(_header, _page_box)
 		_reparent(_filter_row, _page_box)
-		_reparent(_action_row, _page_box)
+		_reparent(_grade_filter_row, _page_box)
 		_reparent(_list_box, _page_box)
 		_reparent(_empty_state, _page_box)
 	if _list_box != null:
@@ -249,7 +270,7 @@ func _reparent(node: Control, parent: Node) -> void:
 	parent.add_child(node)
 
 
-## 让物格随列宽保持正方形（最小 76×76）
+## 让物格随列宽自适应：宽高分离，底部名称 / 数量另占一行，避免压住图标。
 func _sync_cell_size() -> void:
 	if _list_box == null or _list_scroll == null or _grid_buttons.is_empty():
 		return
@@ -263,10 +284,12 @@ func _sync_cell_size() -> void:
 	if available <= 0.0:
 		return
 	var cell := floorf((available - 8.0 * float(columns - 1)) / float(columns))
-	# 下限保证可触控（68 ≥ 44 触控底线），上限防止宽屏出现超大空格
+	# 下限保证可触控（68 ≥ 44 触控底线），上限防止宽屏出现超大空格；
+	# 高度额外留出名称 + 数量两行和 6px 底部呼吸留白，1.20 档不压底边框。
 	cell = clampf(cell, 68.0, 110.0)
+	var cell_h := cell + CELL_INFO_H + CELL_BOTTOM_PAD
 	for button in _grid_buttons.values():
-		(button as Button).custom_minimum_size = Vector2(cell, cell)
+		(button as Button).custom_minimum_size = Vector2(cell, cell_h)
 
 
 func _queue_rebuild() -> void:
@@ -304,10 +327,11 @@ func rebuild() -> void:
 		_rebuild_pending = true
 		return
 
+	_refresh_grade_filter_row()
 	var entries: Array = []
 	for key in DataRegistry.items.keys():
 		var item := DataRegistry.get_item(String(key))
-		if item == null or not _match_filter(item):
+		if item == null or not _match_category(item):
 			continue
 		# 品阶在收集阶段算一次：排序比较器只读预计算字段，避免 O(n log n) 次全表扫描
 		var grade_info := DataRegistry.get_material_grade(item.id)
@@ -317,18 +341,23 @@ func rebuild() -> void:
 		if item.category == ItemData.Category.EQUIPMENT:
 			for quality in [2, 1, 0]:
 				var q := int(quality)
-				var q_count := GameState.get_quality_count(item.id, q)
+				if not _match_grade(item, q):
+					continue
+				# 与详情页同口径：法宝按「库房 + 身上 1 件」的持有总数，避免格子少 1 件。
+				var q_count := _display_count(item, q)
 				if q_count > 0:
 					entries.append({"item": item, "quality": q, "count": q_count,
 						"has_grade": has_grade, "tier": grade_tier, "unlock": grade_unlock})
 		else:
+			if not _match_grade(item, -1):
+				continue
 			var stack_count := GameState.get_item_count(item.id)
 			if stack_count > 0:
 				entries.append({"item": item, "quality": -1, "count": stack_count,
 					"has_grade": has_grade, "tier": grade_tier, "unlock": grade_unlock})
 	var total_stacks := entries.size()
 	entries.sort_custom(_entry_less)
-	var count_text := "共 %d 种" % total_stacks
+	var count_text := "· 共 %d 种" % total_stacks
 	if _count_label.text != count_text:
 		_count_label.text = count_text
 
@@ -345,6 +374,7 @@ func rebuild() -> void:
 	if _display_ready and keys == _displayed_keys and _grid_ready_for(keys):
 		if _apply_incremental_counts(entries, counts):
 			_refresh_action_row()
+			_refresh_open_sheet_if_needed()
 		return
 
 	_refresh_action_row()
@@ -489,6 +519,7 @@ func _finish_cell_build(gen: int) -> void:
 	_refresh_grid_selection()
 	# 详情卡与网格刷新合并到帧末执行：同一帧多次状态变化只重建一次详情卡
 	_queue_detail_refresh()
+	_refresh_open_sheet_if_needed()
 	call_deferred("_sync_cell_size")
 	_restore_scroll_after_build()
 	if _rebuild_pending:
@@ -576,6 +607,9 @@ func _entry_less(a: Dictionary, b: Dictionary) -> bool:
 	var ib: ItemData = b["item"] as ItemData
 	if ia.category != ib.category:
 		return ia.category < ib.category
+	# 法宝分页：极品 → 精良 → 凡品整体优先，再按阶位 / 名称排序。
+	if ia.category == ItemData.Category.EQUIPMENT and int(a["quality"]) != int(b["quality"]):
+		return int(a["quality"]) > int(b["quality"])
 	if bool(a.get("has_grade", false)) and bool(b.get("has_grade", false)):
 		if int(a["tier"]) != int(b["tier"]):
 			return int(a["tier"]) > int(b["tier"])
@@ -586,7 +620,7 @@ func _entry_less(a: Dictionary, b: Dictionary) -> bool:
 	return ia.id < ib.id
 
 
-func _match_filter(item: ItemData) -> bool:
+func _match_category(item: ItemData) -> bool:
 	match _filter:
 		"material":
 			return item.category == ItemData.Category.MATERIAL
@@ -598,11 +632,165 @@ func _match_filter(item: ItemData) -> bool:
 			return true
 
 
+## 品阶筛选：全部页法宝按锻造品质映射 g1→凡品 / g3→精良 / g5→极品；
+## 灵材 / 丹药页只按自身万物品阶，绝不混入法宝。
+func _match_grade(item: ItemData, quality: int) -> bool:
+	return _match_grade_option(item, quality, _grade_filter)
+
+
+func _match_grade_option(item: ItemData, quality: int, key: String) -> bool:
+	if key == "all":
+		return true
+	if item.category == ItemData.Category.EQUIPMENT:
+		if quality < 0:
+			return false
+		if _filter == "equipment":
+			return key == "q%d" % quality
+		if _filter == "all":
+			return quality == _equipment_quality_for_grade_key(key)
+		return false
+	var grade := DataRegistry.get_item_grade(item.id)
+	return key == "g%d" % int(grade.get("tier", 0))
+
+
+func _equipment_quality_for_grade_key(key: String) -> int:
+	match key:
+		"g1":
+			return 0
+		"g3":
+			return 1
+		"g5":
+			return 2
+		_:
+			return -1
+
+
+func _current_grade_options() -> Array[String]:
+	if _filter == "equipment":
+		return ["all", "q0", "q1", "q2"]
+	return ["all", "g1", "g2", "g3", "g4", "g5"]
+
+
+func _grade_option_label(key: String) -> String:
+	match key:
+		"all":
+			return "全部"
+		"q0":
+			return "凡品"
+		"q1":
+			return "精良"
+		"q2":
+			return "极品"
+		_:
+			if key.begins_with("g") and key.substr(1).is_valid_int():
+				return GameFormulas.MATERIAL_GRADE_NAMES[
+					clampi(int(key.substr(1)) - 1, 0,
+						GameFormulas.MATERIAL_GRADE_NAMES.size() - 1)]
+			return key
+
+
+func _grade_option_available(key: String) -> bool:
+	if key == "all":
+		return true
+	for item_key in DataRegistry.items.keys():
+		var item := DataRegistry.get_item(String(item_key))
+		if item == null or not _match_category(item):
+			continue
+		if item.category == ItemData.Category.EQUIPMENT:
+			for quality in [2, 1, 0]:
+				var q := int(quality)
+				if GameState.get_quality_count(item.id, q) > 0 \
+						and _match_grade_option(item, q, key):
+					return true
+		elif GameState.get_item_count(item.id) > 0 \
+				and _match_grade_option(item, -1, key):
+			return true
+	return false
+
+
+## 固定尺寸胶囊条：全部 / 灵材 / 丹药恒为 6 枚，法器恒为 4 枚，宽高完全一致。
+func _refresh_grade_filter_row() -> void:
+	if _grade_filter_row == null:
+		return
+	var options := _current_grade_options()
+	if not options.has(_grade_filter) or not _grade_option_available(_grade_filter):
+		_grade_filter = "all"
+	var availability: Array[String] = []
+	var available_map: Dictionary = {}
+	for key in options:
+		var available := _grade_option_available(key)
+		available_map[key] = available
+		availability.append("%s:%s" % [key, str(available)])
+	var sig := "%s|%s|%s" % [_filter, ",".join(options), ",".join(availability)]
+	if sig == _grade_options_sig:
+		_refresh_grade_filter_styles()
+		return
+	_grade_options_sig = sig
+	for child in _grade_filter_row.get_children():
+		_grade_filter_row.remove_child(child)
+		child.queue_free()
+	_grade_filter_buttons.clear()
+	for key in options:
+		var available := bool(available_map.get(key, false))
+		var button := ThemeBuilder.small_button(_grade_option_label(key))
+		button.custom_minimum_size = Vector2(GRADE_BTN_W, GRADE_BTN_H)
+		button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		button.focus_mode = Control.FOCUS_NONE
+		button.clip_text = true
+		button.disabled = not available
+		ThemeBuilder.apply_font_size(button, ThemeBuilder.FONT_CAPTION)
+		button.set_meta("grade_key", key)
+		button.tooltip_text = "当前背包暂无该阶物品" if not available else ""
+		button.pressed.connect(_on_grade_filter_pressed.bind(key))
+		_grade_filter_row.add_child(button)
+		_grade_filter_buttons[key] = button
+	_refresh_grade_filter_styles()
+
+
+func _on_grade_filter_pressed(key: String) -> void:
+	if _grade_filter == key:
+		return
+	_grade_filter = key
+	_refresh_grade_filter_styles()
+	_selected_item_id = ""
+	_selected_quality = -1
+	rebuild()
+
+
+func _refresh_grade_filter_styles() -> void:
+	for key in _grade_filter_buttons.keys():
+		var button: Button = _grade_filter_buttons[key]
+		if button == null or not is_instance_valid(button):
+			continue
+		button.button_pressed = String(key) == _grade_filter
+		var selected: bool = String(key) == _grade_filter
+		var unavailable := button.disabled
+		var border := ThemeBuilder.COLOR_TEXT_GOLD if selected else ThemeBuilder.COLOR_BORDER
+		var bg := ThemeBuilder.COLOR_GOLD_SOFT if selected else ThemeBuilder.COLOR_SUBTLE
+		var fg := ThemeBuilder.COLOR_TEXT_TITLE_GOLD if selected \
+			else ThemeBuilder.COLOR_TEXT_SECONDARY
+		if unavailable and not selected:
+			bg = Color("#F2EDE3")
+			fg = ThemeBuilder.COLOR_TEXT_MUTED
+		button.add_theme_stylebox_override("normal",
+			ThemeBuilder.panel_box(bg, border, 10, 2 if selected else 1, 8))
+		button.add_theme_stylebox_override("hover",
+			ThemeBuilder.panel_box(bg, border, 10, 2 if selected else 1, 8))
+		button.add_theme_stylebox_override("pressed",
+			ThemeBuilder.panel_box(bg, border, 10, 2, 8))
+		button.add_theme_stylebox_override("disabled",
+			ThemeBuilder.panel_box(bg, border, 10, 1, 8))
+		button.add_theme_color_override("font_color", fg)
+		button.add_theme_color_override("font_disabled_color", fg)
+
+
 func _build_item_cell(item: ItemData, quality: int = -1, stack_count: int = -1) -> Button:
 	var button := Button.new()
-	button.custom_minimum_size = Vector2(76, 76)
+	button.custom_minimum_size = Vector2(76, 128)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.focus_mode = Control.FOCUS_NONE
+	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	button.set_meta("cell_quality", quality)
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	var count := stack_count if stack_count >= 0 else GameState.get_item_count(item.id)
 	var quality_suffix := "" if quality < 0 else "（%s）" % GameState.get_quality_name(quality)
@@ -611,50 +799,66 @@ func _build_item_cell(item: ItemData, quality: int = -1, stack_count: int = -1) 
 	_apply_cell_style(button, _cell_key(item.id, quality) == _cell_key(
 		_selected_item_id, _selected_quality), quality)
 
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	button.add_child(center)
-	var frame := IconFrame.new()
-	frame.setup(IconLibrary.get_item_icon(item.id, quality), 56,
-		ItemData.element_color(item.element), false, 44)
-	center.add_child(frame)
+	# 三层垂直结构：角标 / 图标 / 名称数量。用显式锚点分区，保证互不叠压。
+	var stack := Control.new()
+	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	button.add_child(stack)
 
-	# 数量角标加宣纸微半透底衬：不再压在图标边框线上，字号 >= FONT_CAPTION
-	var count_plate := PanelContainer.new()
-	count_plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var plate_box := ThemeBuilder.panel_box(Color(0.96, 0.94, 0.89, 0.88),
-		Color(0, 0, 0, 0), 6, 0, 0)
-	plate_box.content_margin_left = 4
-	plate_box.content_margin_right = 4
-	plate_box.content_margin_top = 1
-	plate_box.content_margin_bottom = 1
-	count_plate.add_theme_stylebox_override("panel", plate_box)
-	count_plate.anchor_left = 1.0
-	count_plate.anchor_right = 1.0
-	count_plate.anchor_top = 1.0
-	count_plate.anchor_bottom = 1.0
-	count_plate.offset_left = -78.0
-	count_plate.offset_right = -6.0
-	count_plate.offset_top = -23.0
-	count_plate.offset_bottom = -5.0
-	var count_label := ThemeBuilder.label("×%s" % GameFormulas.format_num(float(count)),
-		ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_AMBER)
-	count_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	count_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# 数量角标文本裁切：亿级「×10.1亿」也不再把 48px 底板顶宽、挤出物格
-	count_label.clip_text = true
-	count_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	count_plate.add_child(count_label)
-	button.add_child(count_plate)
-	# 池化复用：数量文本单独留引用，重建时原地改写
-	button.set_meta("cell_count_label", count_label)
-
+	var top_row := ThemeBuilder.hbox(4)
+	_anchor_cell_layer(top_row, 0.0, 0.0, CELL_BADGE_INSET,
+		CELL_BADGE_INSET + CELL_BADGE_H)
+	top_row.offset_right = -CELL_BADGE_INSET
+	stack.add_child(top_row)
+	button.set_meta("cell_top_row", top_row)
 	var badge := _make_quality_badge(quality) if quality >= 0 else _make_grade_badge(item.id)
 	if badge != null:
-		button.add_child(badge)
+		_normalize_cell_badge(badge)
+		top_row.add_child(badge)
+	top_row.add_child(ThemeBuilder.expander())
 	if _is_equipped_item(item, quality):
-		button.add_child(_make_equipped_badge())
+		var worn := _make_equipped_badge()
+		_normalize_cell_badge(worn)
+		top_row.add_child(worn)
+
+	var icon_slot := CenterContainer.new()
+	_anchor_cell_layer(icon_slot, 0.0, 1.0,
+		CELL_BADGE_INSET + CELL_BADGE_H - 1.0,
+		-(CELL_INFO_H + CELL_BOTTOM_PAD))
+	icon_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(icon_slot)
+	var frame := IconFrame.new()
+	frame.setup(IconLibrary.get_item_icon(item.id, quality), 52,
+		ItemData.element_color(item.element), false, 42)
+	icon_slot.add_child(frame)
+	button.set_meta("cell_icon_slot", icon_slot)
+
+	var info := ThemeBuilder.vbox(0)
+	_anchor_cell_layer(info, 1.0, 1.0,
+		-(CELL_INFO_H + CELL_BOTTOM_PAD), -CELL_BOTTOM_PAD)
+	info.alignment = BoxContainer.ALIGNMENT_CENTER
+	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_child(info)
+	var name_label := ThemeBuilder.label(item.display_name,
+		ThemeBuilder.FONT_CAPTION, _item_name_color(item, quality))
+	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_label.clip_text = true
+	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	name_label.tooltip_text = item.display_name
+	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	button.set_meta("cell_name_label", name_label)
+	info.add_child(name_label)
+	var count_label := ThemeBuilder.label("×%s" % GameFormulas.format_num(float(count)),
+		ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_AMBER)
+	count_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	count_label.clip_text = true
+	count_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	count_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info.add_child(count_label)
+	ThemeBuilder.apply_font_size(name_label, ThemeBuilder.FONT_CAPTION)
+	ThemeBuilder.apply_font_size(count_label, ThemeBuilder.FONT_CAPTION)
+	# 池化复用：数量文本单独留引用，重建时原地改写
+	button.set_meta("cell_count_label", count_label)
 
 	button.pressed.connect(func() -> void: _select_item(item.id, quality))
 	return button
@@ -671,11 +875,53 @@ func _refresh_item_cell(button: Button, item: ItemData, quality: int, count: int
 	_apply_cell_style(button, _cell_key(item.id, quality) == _cell_key(
 		_selected_item_id, _selected_quality), quality)
 	var equipped_now := _is_equipped_item(item, quality)
-	var equipped_badge: Node = button.get_node_or_null("EquippedSeal")
-	if equipped_now and equipped_badge == null:
-		button.add_child(_make_equipped_badge())
-	elif not equipped_now and equipped_badge != null:
-		equipped_badge.queue_free()
+	var top_row: Variant = button.get_meta("cell_top_row", null)
+	if top_row is HBoxContainer:
+		var row := top_row as HBoxContainer
+		var equipped_badge: Node = row.get_node_or_null("EquippedSeal")
+		if equipped_now and equipped_badge == null:
+			var worn := _make_equipped_badge()
+			_normalize_cell_badge(worn)
+			row.add_child(worn)
+		elif not equipped_now and equipped_badge != null:
+			equipped_badge.queue_free()
+
+
+func _anchor_cell_layer(control: Control, anchor_top: float, anchor_bottom: float,
+		offset_top: float, offset_bottom: float) -> void:
+	control.anchor_left = 0.0
+	control.anchor_right = 1.0
+	control.anchor_top = anchor_top
+	control.anchor_bottom = anchor_bottom
+	control.offset_left = 0.0
+	control.offset_right = 0.0
+	control.offset_top = offset_top
+	control.offset_bottom = offset_bottom
+
+
+## 角标在 HBox 内按内容尺寸排布，清掉旧版为绝对定位写入的 anchor/offset。
+func _normalize_cell_badge(panel: PanelContainer) -> void:
+	panel.anchor_left = 0.0
+	panel.anchor_right = 0.0
+	panel.anchor_top = 0.0
+	panel.anchor_bottom = 0.0
+	panel.offset_left = 0.0
+	panel.offset_right = 0.0
+	panel.offset_top = 0.0
+	panel.offset_bottom = 0.0
+	panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+
+
+func _item_name_color(item: ItemData, quality: int) -> Color:
+	if quality == 2:
+		return ThemeBuilder.COLOR_TEXT_GOLD
+	if quality == 1:
+		return ThemeBuilder.COLOR_EMERALD
+	var grade := DataRegistry.get_item_grade(item.id)
+	if grade.is_empty():
+		return ThemeBuilder.COLOR_TEXT_PRIMARY
+	return ThemeBuilder.material_grade_color(int(grade.get("tier", 1)))
 
 
 ## 左上角品阶微印：文字首字直接取 DataRegistry 品阶名，禁止另写阶位表
@@ -789,10 +1035,24 @@ func _make_quality_badge(quality: int) -> PanelContainer:
 func _is_equipped_item(item: ItemData, quality: int = -1) -> bool:
 	if not item.is_equipment():
 		return false
-	var equipped: Dictionary = GameState.get_equipped(item.equip_slot)
-	if String(equipped.get("id", "")) != item.id:
-		return false
-	return quality < 0 or int(equipped.get("quality", 0)) == quality
+	return GameState.is_equipment_equipped(item.id, quality)
+
+
+## 法宝按「库房 + 身上 1 件」展示持有数；普通物品仍按堆叠数。
+func _display_count(item: ItemData, quality: int) -> int:
+	if item.is_equipment() and quality >= 0:
+		return GameState.get_owned_equipment_count(item.id, quality)
+	return GameState.get_quality_count(item.id, quality) if quality >= 0 \
+		else GameState.get_item_count(item.id)
+
+
+## 可出售数量：已穿戴同品质法宝永远保留身上 1 件，其余才可卖。
+## 每次点按 / 刷新时都重新读取，禁止沿用创建按钮时的旧快照。
+func _sellable_count(item: ItemData, quality: int) -> int:
+	var count := _display_count(item, quality)
+	if item.is_equipment() and _is_equipped_item(item, quality):
+		count -= 1
+	return maxi(0, count)
 
 
 func _apply_cell_style(button: Button, selected: bool, quality: int = -1) -> void:
@@ -803,7 +1063,7 @@ func _apply_cell_style(button: Button, selected: bool, quality: int = -1) -> voi
 		border = ThemeBuilder.COLOR_TEXT_GOLD
 	elif quality == 1:
 		bg = Color("#EAF6F1")
-		border = ThemeBuilder.COLOR_EMERALD
+	# 品质只改底色，不把未选中格染成翠玉绿；绿框是「唯一选中态」专属。
 	if selected:
 		bg = ThemeBuilder.COLOR_JADE_PAPER if quality < 0 else bg
 		border = ThemeBuilder.COLOR_JADE_DARK
@@ -823,7 +1083,7 @@ func _refresh_grid_selection() -> void:
 	for key in _grid_buttons.keys():
 		var button: Button = _grid_buttons[key]
 		_apply_cell_style(button, String(key) == _cell_key(_selected_item_id,
-			_selected_quality))
+			_selected_quality), int(button.get_meta("cell_quality", -1)))
 
 
 func _select_item(item_id: String, quality: int = -1) -> void:
@@ -895,6 +1155,9 @@ func _refresh_detail() -> void:
 func _selected_count() -> int:
 	if _selected_item_id == "":
 		return 0
+	var item := DataRegistry.get_item(_selected_item_id)
+	if item != null:
+		return _display_count(item, _selected_quality)
 	if _selected_quality >= 0:
 		return GameState.get_quality_count(_selected_item_id, _selected_quality)
 	return GameState.get_item_count(_selected_item_id)
@@ -924,8 +1187,7 @@ func _after_sheet_action(item: ItemData, success: bool,
 	if not success:
 		return
 	var q := _selected_quality if quality == -2 else quality
-	var remain := GameState.get_quality_count(item.id, q) if q >= 0 \
-		else GameState.get_item_count(item.id)
+	var remain := _display_count(item, q)
 	if force_close or remain <= 0:
 		if BottomSheet.instance != null and is_instance_valid(BottomSheet.instance):
 			BottomSheet.instance.hide_sheet()
@@ -937,8 +1199,8 @@ func _after_sheet_action(item: ItemData, success: bool,
 func _build_detail_nodes(item: ItemData, from_sheet: bool,
 		quality: int = -1) -> VBoxContainer:
 	var wrap := ThemeBuilder.vbox(6)
-	var count := GameState.get_quality_count(item.id, quality) if quality >= 0 \
-		else GameState.get_item_count(item.id)
+	var equipped_same := _is_equipped_item(item, quality)
+	var count := _display_count(item, quality)
 	var quality_name := "" if quality < 0 else GameState.get_quality_name(quality)
 
 	var row := ThemeBuilder.hbox(10)
@@ -1000,10 +1262,10 @@ func _build_detail_nodes(item: ItemData, from_sheet: bool,
 		price_row.add_child(ThemeBuilder.label(String(grade["name"]),
 			ThemeBuilder.FONT_CAPTION,
 			ThemeBuilder.material_grade_color(int(grade["tier"]))))
-	price_row.add_child(ThemeBuilder.label("单价", ThemeBuilder.FONT_CAPTION,
+	price_row.add_child(ThemeBuilder.label("出售单价", ThemeBuilder.FONT_CAPTION,
 		ThemeBuilder.COLOR_TEXT_SECONDARY))
 	var unit_price := _quality_sell_price(item, quality)
-	var price_label := ThemeBuilder.label("%d 灵石" % unit_price,
+	var price_label := ThemeBuilder.label("%s 灵石" % GameFormulas.format_num(float(unit_price)),
 		ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_TEXT_PRIMARY)
 	ThemeBuilder.apply_font_size(price_label, ThemeBuilder.FONT_CAPTION)
 	price_row.add_child(price_label)
@@ -1013,7 +1275,6 @@ func _build_detail_nodes(item: ItemData, from_sheet: bool,
 	var actions := ThemeBuilder.hbox(6)
 	wrap.add_child(actions)
 	if item.is_equipment():
-		var equipped_same := _is_equipped_item(item, quality)
 		var equip_button := ThemeBuilder.small_button("卸下" if equipped_same else "穿戴")
 		custom_minimum_size_check(equip_button)
 		equip_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1056,7 +1317,9 @@ func _build_detail_nodes(item: ItemData, from_sheet: bool,
 			_after_item_action(item, ok, from_sheet, quality)
 		)
 		actions.add_child(use_button)
-	if item.id != DataRegistry.SPIRIT_STONE:
+	# 已穿戴同品质时，库房里的都是余件；身上那 1 件永远保留。
+	var sellable := _sellable_count(item, quality)
+	if item.id != DataRegistry.SPIRIT_STONE and sellable > 0:
 		var sell_button := ThemeBuilder.small_button("出售")
 		custom_minimum_size_check(sell_button)
 		sell_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1064,19 +1327,27 @@ func _build_detail_nodes(item: ItemData, from_sheet: bool,
 		sell_button.pressed.connect(func() -> void:
 			if not _begin_action():
 				return
-			var ok := _sell_selected(item, 1, quality)
+			# 点按瞬间重读库存，避免后台产出/消耗后沿用旧数量
+			var live := mini(1, _sellable_count(item, quality))
+			if live <= 0:
+				return
+			var ok := _sell_selected(item, live, quality)
 			_after_item_action(item, ok > 0, from_sheet, quality)
 		)
 		actions.add_child(sell_button)
-		if count > 1:
-			var sell_all := ThemeBuilder.small_button("全售")
+		if sellable > 1:
+			var sell_all := ThemeBuilder.small_button(
+				"售余件" if equipped_same else "全售")
 			custom_minimum_size_check(sell_all)
 			sell_all.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			ThemeBuilder.apply_font_size(sell_all, ThemeBuilder.FONT_BODY)
 			sell_all.pressed.connect(func() -> void:
 				if not _begin_action():
 					return
-				var ok := _sell_selected(item, count, quality)
+				var live := _sellable_count(item, quality)
+				if live <= 0:
+					return
+				var ok := _sell_selected(item, live, quality)
 				_after_item_action(item, ok > 0, from_sheet, quality)
 			)
 			actions.add_child(sell_all)
@@ -1098,10 +1369,17 @@ func _quality_stat_summary(item: ItemData, quality: int) -> String:
 	if item.accuracy_bonus != 0:
 		parts.append("命中 %d" % int(round(float(item.accuracy_bonus) * mult)))
 	if item.crit_bonus != 0.0:
-		parts.append("会心 %d%%" % int(round(item.crit_bonus * mult * 100.0)))
+		parts.append("会心 %s" % _percent_stat_text(item.crit_bonus * mult))
 	if item.dodge_bonus != 0.0:
-		parts.append("闪避 %d%%" % int(round(item.dodge_bonus * mult * 100.0)))
+		parts.append("闪避 %s" % _percent_stat_text(item.dodge_bonus * mult))
 	return " · ".join(parts)
+
+
+## crit / dodge 存档量级本身是百分点：2.0 = 2%，不要再乘 100。
+func _percent_stat_text(value: float) -> String:
+	if absf(value - roundf(value)) < 0.05:
+		return "%d%%" % int(roundf(value))
+	return "%.1f%%" % value
 
 
 func _quality_sell_price(item: ItemData, quality: int) -> int:
@@ -1157,10 +1435,10 @@ func _build_temper_stats_row(item: ItemData, quality: int, temper_level: int,
 		parts.append({"label": "命中", "value": int(round(float(item.accuracy_bonus) * mult)),
 			"temper": 0})
 	if item.crit_bonus != 0.0:
-		parts.append({"label": "会心", "value": int(round(item.crit_bonus * mult)),
+		parts.append({"label": "会心", "value": item.crit_bonus * mult,
 			"temper": 0, "suffix": "%"})
 	if item.dodge_bonus != 0.0:
-		parts.append({"label": "闪避", "value": int(round(item.dodge_bonus * mult)),
+		parts.append({"label": "闪避", "value": item.dodge_bonus * mult,
 			"temper": 0, "suffix": "%"})
 	var first := true
 	for part in parts:
@@ -1168,8 +1446,11 @@ func _build_temper_stats_row(item: ItemData, quality: int, temper_level: int,
 			flow.add_child(ThemeBuilder.label(" · ", ThemeBuilder.FONT_CAPTION,
 				ThemeBuilder.COLOR_TEXT_JADE))
 		first = false
-		flow.add_child(ThemeBuilder.label("%s +%d%s" % [
-			part["label"], part["value"], String(part.get("suffix", ""))],
+		var suffix := String(part.get("suffix", ""))
+		var value_text := _percent_stat_text(float(part["value"])) if suffix == "%" \
+			else str(int(part["value"]))
+		flow.add_child(ThemeBuilder.label("%s +%s%s" % [
+			part["label"], value_text, suffix],
 			ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_TEXT_JADE))
 		if int(part["temper"]) > 0:
 			flow.add_child(ThemeBuilder.label("(+%d)" % int(part["temper"]),
@@ -1295,8 +1576,13 @@ func _collect_dissolvable(include_herbs: bool) -> Dictionary:
 	var out := {}
 	for key in GameState.inventory.keys():
 		var item_id := String(key)
+		if item_id == DataRegistry.SPIRIT_STONE:
+			continue
 		var count := GameState.get_item_count(item_id)
 		if count <= 0:
+			continue
+		var item := DataRegistry.get_item(item_id)
+		if item == null or item.is_equipment() or item.category == ItemData.Category.CURRENCY:
 			continue
 		var info: Dictionary = DataRegistry.get_material_tier_info(item_id)
 		if info.is_empty():
@@ -1333,6 +1619,35 @@ func _on_dissolve_pressed() -> void:
 	_show_dissolve_sheet(false)
 
 
+func _fmt_num(value: float) -> String:
+	return GameFormulas.format_num(value)
+
+
+func _fmt_plus(value: float) -> String:
+	return "+" + GameFormulas.format_num(absf(value))
+
+
+func _fmt_count(value: int) -> String:
+	return "×" + GameFormulas.format_num(float(value))
+
+
+func _fixed_sheet_rows(settings_card: Control, list_card: Control) -> Array:
+	var list_box: Control = list_card.get_child(0) as Control
+	if list_box != null:
+		var top_pad := ThemeBuilder.spacer(4)
+		list_box.add_child(top_pad)
+		list_box.move_child(top_pad, 0)
+	var sheet_root := ThemeBuilder.vbox(8)
+	sheet_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sheet_root.add_child(settings_card)
+	var list_scroll := ThemeBuilder.scroll_container()
+	list_scroll.custom_minimum_size = Vector2(0, 220)
+	list_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	list_scroll.add_child(list_card)
+	sheet_root.add_child(list_scroll)
+	return [{"custom": sheet_root}]
+
+
 ## 化灵预览浮层：汇总 + 范围切换（实时重算）+ 明细清单 + 确认按钮
 func _show_dissolve_sheet(include_herbs: bool) -> void:
 	if AudioManager != null:
@@ -1350,9 +1665,11 @@ func _show_dissolve_sheet(include_herbs: bool) -> void:
 	settings_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var settings_box := ThemeBuilder.vbox(6)
 	settings_card.add_child(settings_box)
-	var settings_title := ThemeBuilder.section_title_label("筛选与预计收益",
-		ThemeBuilder.FONT_BODY_SUB)
+	var settings_title := ThemeBuilder.label("筛选与预计收益",
+		ThemeBuilder.FONT_BODY_SUB, ThemeBuilder.COLOR_TEXT_TITLE_GOLD)
 	ThemeBuilder.apply_font_size(settings_title, ThemeBuilder.FONT_BODY_SUB)
+	settings_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	settings_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	settings_box.add_child(settings_title)
 	var summary := ThemeBuilder.hbox(8)
 	summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1365,7 +1682,7 @@ func _show_dissolve_sheet(include_herbs: bool) -> void:
 	scope_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	ThemeBuilder.apply_font_size(scope_label, ThemeBuilder.FONT_CAPTION)
 	summary.add_child(scope_label)
-	var gain_label := ThemeBuilder.label("预计凝练 +%d 灵石" % total,
+	var gain_label := ThemeBuilder.label("预计凝练 %s 灵石" % _fmt_plus(total),
 		ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_TEXT_GOLD)
 	gain_label.size_flags_horizontal = Control.SIZE_SHRINK_END
 	gain_label.custom_minimum_size = Vector2(0, 0)
@@ -1391,8 +1708,11 @@ func _show_dissolve_sheet(include_herbs: bool) -> void:
 	list_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var list_box := ThemeBuilder.vbox(6)
 	list_card.add_child(list_box)
-	var list_title := ThemeBuilder.section_title_label("化灵清单", ThemeBuilder.FONT_BODY_SUB)
+	var list_title := ThemeBuilder.label("化灵清单", ThemeBuilder.FONT_BODY_SUB,
+		ThemeBuilder.COLOR_TEXT_TITLE_GOLD)
 	ThemeBuilder.apply_font_size(list_title, ThemeBuilder.FONT_BODY_SUB)
+	list_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	list_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	list_box.add_child(list_title)
 	if item_ids.is_empty():
 		var empty_label := ThemeBuilder.wrap_label("暂无可化灵的低阶材料。",
@@ -1405,28 +1725,25 @@ func _show_dissolve_sheet(include_herbs: bool) -> void:
 		var tier := int(DataRegistry.get_material_grade(String(item_id)).get("tier", 1))
 		var row := ThemeBuilder.hbox(6)
 		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var name_label := ThemeBuilder.label("%s ×%d（单价 %d）" % [
-			DataRegistry.get_item_name(String(item_id)), count, unit],
+		var name_label := ThemeBuilder.label("%s %s（单价 %s）" % [
+			DataRegistry.get_item_name(String(item_id)), _fmt_count(count), _fmt_num(float(unit))],
 			ThemeBuilder.FONT_CAPTION, ThemeBuilder.get_material_grade_color(tier))
 		name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_label.clip_text = true
 		name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		ThemeBuilder.apply_font_size(name_label, ThemeBuilder.FONT_CAPTION)
 		row.add_child(name_label)
-		var value_label := ThemeBuilder.label("+%d 灵石" % (unit * count),
+		var value_label := ThemeBuilder.label("%s 灵石" % _fmt_plus(unit * count),
 			ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_TEXT_JADE)
 		value_label.size_flags_horizontal = Control.SIZE_SHRINK_END
 		ThemeBuilder.apply_font_size(value_label, ThemeBuilder.FONT_CAPTION)
 		row.add_child(value_label)
 		list_box.add_child(row)
 
-	var confirm_text := "确认化灵 · +%d 灵石" % total
+	var confirm_text := "确认化灵 · %s 灵石" % _fmt_plus(total)
 	BottomSheet.show_detail({
 		"title": "低阶材料化灵",
-		"rows": [
-			{"custom": settings_card},
-			{"custom": list_card},
-		],
+		"rows": _fixed_sheet_rows(settings_card, list_card),
 		"actions": [{
 			"text": confirm_text,
 			"primary": true,
@@ -1483,14 +1800,24 @@ func _obsolete_reason(item: ItemData, quality: int) -> String:
 ## 待熔炼清单：[{ item_id, quality, count, reason }]。
 ## 极品（q2）永远保护；include_fine=true 才纳入精良（q1）。
 func _collect_smeltable(include_fine: bool) -> Array:
+	var equipped_ids: Dictionary = {}
+	for slot in GameState.EQUIP_SLOTS:
+		var worn: Dictionary = GameState.get_equipped(String(slot))
+		var worn_id := String(worn.get("id", ""))
+		if worn_id != "":
+			equipped_ids[worn_id] = true
 	var seen: Dictionary = {}
-	for key in GameState.inventory.keys():
-		if DataRegistry.get_item(String(key)) != null \
-				and DataRegistry.get_item(String(key)).is_equipment():
-			seen[String(key)] = true
-	for key in GameState.fine_items.keys():
-		if int(GameState.fine_items[key]) > 0:
-			seen[String(key)] = true
+	for source in [GameState.inventory, GameState.fine_items]:
+		for key in source.keys():
+			var item_id := String(key)
+			if item_id == DataRegistry.SPIRIT_STONE or equipped_ids.has(item_id):
+				continue
+			var item := DataRegistry.get_item(item_id)
+			if item == null or not item.is_equipment():
+				continue
+			if item.equip_slot == "" or not GameState.EQUIP_SLOTS.has(item.equip_slot):
+				continue
+			seen[item_id] = true
 	var out: Array = []
 	for item_id in seen.keys():
 		var item := DataRegistry.get_item(String(item_id))
@@ -1587,9 +1914,11 @@ func _show_smelt_sheet(include_fine: bool, mode: String) -> void:
 	settings_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var settings_box := ThemeBuilder.vbox(6)
 	settings_card.add_child(settings_box)
-	var settings_title := ThemeBuilder.section_title_label("熔炼设置与预计返还",
-		ThemeBuilder.FONT_BODY_SUB)
+	var settings_title := ThemeBuilder.label("熔炼设置与预计返还",
+		ThemeBuilder.FONT_BODY_SUB, ThemeBuilder.COLOR_TEXT_TITLE_GOLD)
 	ThemeBuilder.apply_font_size(settings_title, ThemeBuilder.FONT_BODY_SUB)
+	settings_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	settings_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	settings_box.add_child(settings_title)
 	var summary := ThemeBuilder.hbox(8)
 	summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1601,10 +1930,10 @@ func _show_smelt_sheet(include_fine: bool, mode: String) -> void:
 	summary.add_child(return_title)
 	var return_parts: Array[String] = []
 	if total_stones > 0:
-		return_parts.append("灵石 +%d" % total_stones)
+		return_parts.append("灵石 %s" % _fmt_plus(total_stones))
 	for key in total_materials.keys():
-		return_parts.append("%s ×%d" % [DataRegistry.get_item_name(String(key)),
-			int(total_materials[key])])
+		return_parts.append("%s %s" % [DataRegistry.get_item_name(String(key)),
+			_fmt_count(int(total_materials[key]))])
 	var return_text := " · ".join(return_parts) if not return_parts.is_empty() else "暂无返还"
 	var return_label := ThemeBuilder.label(return_text, ThemeBuilder.FONT_CAPTION,
 		ThemeBuilder.COLOR_TEXT_GOLD)
@@ -1644,12 +1973,14 @@ func _show_smelt_sheet(include_fine: bool, mode: String) -> void:
 	list_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var list_box := ThemeBuilder.vbox(6)
 	list_card.add_child(list_box)
-	var list_title := ThemeBuilder.section_title_label("待熔装备清单",
-		ThemeBuilder.FONT_BODY_SUB)
+	var list_title := ThemeBuilder.label("待熔装备清单",
+		ThemeBuilder.FONT_BODY_SUB, ThemeBuilder.COLOR_TEXT_TITLE_GOLD)
 	ThemeBuilder.apply_font_size(list_title, ThemeBuilder.FONT_BODY_SUB)
+	list_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	list_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	list_box.add_child(list_title)
 	if targets.is_empty():
-		var empty_label := ThemeBuilder.wrap_label("暂无可熔炼的淘汰装备。",
+		var empty_label := ThemeBuilder.wrap_label("暂无可熔炼的淘汰法宝。",
 			ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_TEXT_SECONDARY)
 		ThemeBuilder.apply_font_size(empty_label, ThemeBuilder.FONT_CAPTION)
 		list_box.add_child(empty_label)
@@ -1661,8 +1992,8 @@ func _show_smelt_sheet(include_fine: bool, mode: String) -> void:
 		var tier := int(DataRegistry.get_material_grade(item.id).get("tier", 1))
 		var row := ThemeBuilder.hbox(6)
 		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var name_label := ThemeBuilder.label("%s ×%d" % [
-			item.display_name, int(dict["count"])],
+		var name_label := ThemeBuilder.label("%s %s" % [
+			item.display_name, _fmt_count(int(dict["count"]))],
 			ThemeBuilder.FONT_CAPTION, ThemeBuilder.get_material_grade_color(tier))
 		name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_label.clip_text = true
@@ -1679,14 +2010,17 @@ func _show_smelt_sheet(include_fine: bool, mode: String) -> void:
 		row.add_child(reason_label)
 		list_box.add_child(row)
 
-	var confirm_text := "确认熔炼 (%d 件)" % total_pieces if not targets.is_empty() \
-		else "暂无可熔装备"
+	var confirm_text := "暂无可熔炼的淘汰法宝"
+	if not targets.is_empty():
+		var return_short := return_text
+		if return_short == "暂无返还":
+			return_short = "无返还"
+		elif return_parts.size() > 1:
+			return_short = return_parts[0] + " 等"
+		confirm_text = "确认熔炼 · %s件 · %s" % [_fmt_num(float(total_pieces)), return_short]
 	BottomSheet.show_detail({
 		"title": "淘汰装备批量熔炼",
-		"rows": [
-			{"custom": settings_card},
-			{"custom": list_card},
-		],
+		"rows": _fixed_sheet_rows(settings_card, list_card),
 		"actions": [{
 			"text": confirm_text,
 			"primary": true,
@@ -1716,10 +2050,10 @@ func _confirm_smelt(targets: Array, mode: String) -> void:
 	var materials: Dictionary = result.get("materials", {})
 	var parts: Array[String] = []
 	if stones > 0:
-		parts.append("灵石 +%d" % stones)
+		parts.append("灵石 %s" % _fmt_plus(stones))
 	for key in materials.keys():
-		parts.append("%s ×%d" % [DataRegistry.get_item_name(String(key)),
-			int(materials[key])])
+		parts.append("%s %s" % [DataRegistry.get_item_name(String(key)),
+			_fmt_count(int(materials[key]))])
 	EventBus.toast.emit("熔炼 %d 件：%s" % [smelted, " · ".join(parts)])
 
 
@@ -1868,6 +2202,9 @@ func _on_filter_pressed(key: String) -> void:
 			and BottomSheet.instance.visible:
 		BottomSheet.instance.hide_sheet()
 	_filter = key
+	# 切换分类重置品阶筛选；rebuild 会按当前背包重新生成胶囊选项
+	_grade_filter = "all"
+	_grade_options_sig = ""
 	# 只清选中，详情槽保持常驻占位（由 rebuild 自动选中当前页首项）
 	_selected_item_id = ""
 	_selected_quality = -1
@@ -1885,10 +2222,18 @@ func _show_item_detail() -> void:
 	_show_item_detail_sheet(item, _selected_quality)
 
 
-## 行囊三段式详情：身份 + 数值 + 用途 + 操作，按当前选中品质精确展示
-func _show_item_detail_sheet(item: ItemData, quality: int = -1) -> void:
-	var count := GameState.get_quality_count(item.id, quality) if quality >= 0 \
-		else GameState.get_item_count(item.id)
+## 行囊三段式详情：身份 + 数值 + 用途 + 操作，按当前选中品质精确展示。
+## silent=true 时由库存信号触发原位刷新：数量实时重读，不重播滑入动效。
+func _show_item_detail_sheet(item: ItemData, quality: int = -1,
+		silent: bool = false) -> void:
+	# 换物品才重置自定义数量；同物品的后台刷新保留玩家已选数量。
+	if _sheet_item_id != item.id or _sheet_quality != quality:
+		_sheet_sell_qty = 1
+	_sheet_item_id = item.id
+	_sheet_quality = quality
+	var count := _display_count(item, quality)
+	var sellable := _sellable_count(item, quality)
+	_sheet_last_sig = _sheet_state_sig(item, quality)
 	var quality_name := "" if quality < 0 else GameState.get_quality_name(quality)
 	var grade: Dictionary = DataRegistry.get_material_grade(item.id)
 	var tier := int(grade.get("tier", 0))
@@ -1911,13 +2256,12 @@ func _show_item_detail_sheet(item: ItemData, quality: int = -1) -> void:
 	tags.append({"text": ItemData.category_name(item.category),
 		"color": ThemeBuilder.COLOR_TEXT_SECONDARY})
 
-	var stock := "%s ×%d" % [quality_name if quality >= 0 else "持有", count]
+	var stock := "%s ×%s" % [quality_name if quality >= 0 else "持有",
+		GameFormulas.format_num(float(count))]
 	var rows: Array = [
 		{"label": "持有", "value": stock, "color": ThemeBuilder.COLOR_TEXT_PRIMARY},
-		{"label": "化灵单价", "value": "%d 灵石" % DataRegistry.get_material_dissolve_value(item.id),
-			"color": ThemeBuilder.COLOR_TEXT_GOLD},
-		{"label": "出售单价", "value": "%d 灵石" % _quality_sell_price(item, quality),
-			"color": ThemeBuilder.COLOR_TEXT_GOLD},
+		{"label": "出售单价", "value": "%s 灵石" % GameFormulas.format_num(
+			float(_quality_sell_price(item, quality))), "color": ThemeBuilder.COLOR_TEXT_GOLD},
 	]
 	var stat_text := _quality_stat_summary(item, quality)
 	if stat_text != "":
@@ -1947,7 +2291,11 @@ func _show_item_detail_sheet(item: ItemData, quality: int = -1) -> void:
 		var source := sources[0] as Dictionary
 		note += "\n获取途径：%s" % String(source.get("label", source.get("type", "未知")))
 
+	var extras: Array = []
+	if item.id != DataRegistry.SPIRIT_STONE and sellable > 1:
+		extras.append(_build_sell_qty_control(item, quality, sellable))
 	BottomSheet.show_detail({
+		"key": _sheet_key(item.id, quality),
 		"title": item.display_name,
 		"title_color": grade_color,
 		"icon": IconLibrary.get_item_icon(item.id, quality),
@@ -1955,11 +2303,147 @@ func _show_item_detail_sheet(item: ItemData, quality: int = -1) -> void:
 		"tags": tags,
 		"rows": rows,
 		"note": note,
-		"actions": _build_item_detail_actions(item, count, quality),
-	})
+		"extras": extras,
+		"actions": _build_item_detail_actions(item, quality),
+	}, silent)
 
 
-func _build_item_detail_actions(item: ItemData, count: int,
+func _sheet_key(item_id: String, quality: int) -> String:
+	return "inventory:%s|q%d" % [item_id, quality]
+
+
+## 详情弹窗需要感知的状态：持有数 / 可售数 / 是否穿戴。
+func _sheet_state_sig(item: ItemData, quality: int) -> String:
+	return "%d|%d|%s" % [_display_count(item, quality),
+		_sellable_count(item, quality), str(_is_equipped_item(item, quality))]
+
+
+## 后台产出 / 消耗导致持有数或穿戴态变化时，原位刷新已打开的详情弹窗。
+func _refresh_open_sheet_if_needed() -> void:
+	if _sheet_item_id == "" or BottomSheet.instance == null \
+			or not is_instance_valid(BottomSheet.instance):
+		return
+	if not BottomSheet.instance.is_detail_open(_sheet_key(_sheet_item_id, _sheet_quality)):
+		return
+	var item := DataRegistry.get_item(_sheet_item_id)
+	if item == null:
+		return
+	if _display_count(item, _sheet_quality) <= 0:
+		# 后台消耗把该物品耗尽：详情没有继续展示的意义，直接收起
+		BottomSheet.instance.hide_sheet()
+		_sheet_item_id = ""
+		return
+	if _sheet_state_sig(item, _sheet_quality) == _sheet_last_sig:
+		return
+	_show_item_detail_sheet(item, _sheet_quality, true)
+
+
+## 紧凑自定义数量出售区：-10 / -1 / 数量 / +1 / +10 / 最大 + 实时总额主按钮。
+func _build_sell_qty_control(item: ItemData, quality: int, sellable: int) -> Control:
+	var card := ThemeBuilder.card_panel(ThemeBuilder.COLOR_CARD_DEEP,
+		ThemeBuilder.COLOR_BORDER, 8, 10)
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var box := ThemeBuilder.vbox(7)
+	card.add_child(box)
+	var head := ThemeBuilder.hbox(6)
+	box.add_child(head)
+	head.add_child(ThemeBuilder.label("出售数量", ThemeBuilder.FONT_CAPTION,
+		ThemeBuilder.COLOR_TEXT_SECONDARY))
+	head.add_child(ThemeBuilder.expander())
+	var total_label := ThemeBuilder.label("", ThemeBuilder.FONT_CAPTION,
+		ThemeBuilder.COLOR_TEXT_GOLD)
+	head.add_child(total_label)
+
+	var row := ThemeBuilder.hbox(6)
+	box.add_child(row)
+	var unit_price := _quality_sell_price(item, quality)
+	var state := {"n": clampi(_sheet_sell_qty, 1, sellable)}
+	var qty_box := PanelContainer.new()
+	qty_box.custom_minimum_size = Vector2(0, ThemeBuilder.TOUCH_MIN)
+	qty_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	qty_box.add_theme_stylebox_override("panel",
+		ThemeBuilder.panel_box(ThemeBuilder.COLOR_CARD, ThemeBuilder.COLOR_BORDER, 8, 1, 8))
+	var qty_label := ThemeBuilder.label("1", ThemeBuilder.FONT_BODY,
+		ThemeBuilder.COLOR_TEXT_PRIMARY)
+	qty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	qty_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	qty_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ThemeBuilder.apply_font_size(qty_label, ThemeBuilder.FONT_BODY)
+	qty_box.add_child(qty_label)
+
+	var btn_minus10 := _qty_step_button("-10")
+	var btn_minus1 := _qty_step_button("-1")
+	var btn_plus1 := _qty_step_button("+1")
+	var btn_plus10 := _qty_step_button("+10")
+	var btn_max := _qty_step_button("最大")
+	# 五个快捷键 + 数量框同一行等分，1.20 字档也不会顶出弹窗
+	row.add_child(btn_minus10)
+	row.add_child(btn_minus1)
+	row.add_child(qty_box)
+	row.add_child(btn_plus1)
+	row.add_child(btn_plus10)
+	row.add_child(btn_max)
+
+	var sell_button := ThemeBuilder.button("")
+	sell_button.custom_minimum_size = Vector2(0, ThemeBuilder.TOUCH_MIN)
+	sell_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ThemeBuilder.apply_font_size(sell_button, ThemeBuilder.FONT_BODY)
+	ThemeBuilder.apply_primary_button(sell_button)
+	box.add_child(sell_button)
+
+	var refresh := func() -> void:
+		state["n"] = clampi(int(state["n"]), 1, sellable)
+		_sheet_sell_qty = int(state["n"])
+		qty_label.text = str(int(state["n"]))
+		var total := unit_price * int(state["n"])
+		total_label.text = "合计 +%s 灵石" % GameFormulas.format_num(float(total))
+		sell_button.text = "出售 ×%d（+%s 灵石）" % [int(state["n"]),
+			GameFormulas.format_num(float(total))]
+		btn_minus10.disabled = int(state["n"]) <= 1
+		btn_minus1.disabled = int(state["n"]) <= 1
+		btn_plus1.disabled = int(state["n"]) >= sellable
+		btn_plus10.disabled = int(state["n"]) >= sellable
+		btn_max.disabled = int(state["n"]) >= sellable
+	btn_minus10.pressed.connect(func() -> void:
+		state["n"] = int(state["n"]) - 10
+		refresh.call())
+	btn_minus1.pressed.connect(func() -> void:
+		state["n"] = int(state["n"]) - 1
+		refresh.call())
+	btn_plus1.pressed.connect(func() -> void:
+		state["n"] = int(state["n"]) + 1
+		refresh.call())
+	btn_plus10.pressed.connect(func() -> void:
+		state["n"] = int(state["n"]) + 10
+		refresh.call())
+	btn_max.pressed.connect(func() -> void:
+		state["n"] = sellable
+		refresh.call())
+	sell_button.pressed.connect(func() -> void:
+		if not _begin_action():
+			return
+		# 点按瞬间重读上限，防止后台消耗后超卖
+		var live := _sellable_count(item, quality)
+		var amount := mini(int(state["n"]), live)
+		if amount <= 0:
+			return
+		var ok := _sell_selected(item, amount, quality)
+		_after_sheet_action(item, ok > 0, false, quality))
+	refresh.call()
+	ThemeBuilder.prepare_touch(card)
+	return card
+
+
+func _qty_step_button(text_value: String) -> Button:
+	var button := ThemeBuilder.small_button(text_value)
+	button.custom_minimum_size = Vector2(0, ThemeBuilder.TOUCH_MIN)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.focus_mode = Control.FOCUS_NONE
+	ThemeBuilder.apply_font_size(button, ThemeBuilder.FONT_CAPTION)
+	return button
+
+
+func _build_item_detail_actions(item: ItemData,
 		quality: int = -1) -> Array:
 	var actions: Array = []
 	if item.is_equipment():
@@ -1996,23 +2480,33 @@ func _build_item_detail_actions(item: ItemData, count: int,
 				var ok := bool(GameState.use_item(item.id))
 				_after_sheet_action(item, ok, false, quality),
 		})
-	if item.id != DataRegistry.SPIRIT_STONE:
-		actions.append({
-			"text": "出售",
-			"callback": func() -> void:
-				if not _begin_action():
-					return
-				var ok := _sell_selected(item, 1, quality)
-				_after_sheet_action(item, ok > 0, false, quality),
-		})
-		if count > 1:
+	var sell_equipped_same := _is_equipped_item(item, quality)
+	var sellable := _sellable_count(item, quality)
+	if item.id != DataRegistry.SPIRIT_STONE and sellable > 0:
+		# 可售 >1 时由自定义数量区统一承接出售；这里只保留一键全售 / 售余件。
+		if sellable == 1:
 			actions.append({
-				"text": "全售",
+				"text": "出售",
 				"callback": func() -> void:
 					if not _begin_action():
 						return
-					var ok := _sell_selected(item, count, quality)
-					_after_sheet_action(item, ok > 0, true, quality),
+					var live := mini(1, _sellable_count(item, quality))
+					if live <= 0:
+						return
+					var ok := _sell_selected(item, live, quality)
+					_after_sheet_action(item, ok > 0, false, quality),
+			})
+		else:
+			actions.append({
+				"text": "售余件" if sell_equipped_same else "全售",
+				"callback": func() -> void:
+					if not _begin_action():
+						return
+					var live := _sellable_count(item, quality)
+					if live <= 0:
+						return
+					var ok := _sell_selected(item, live, quality)
+					_after_sheet_action(item, ok > 0, not sell_equipped_same, quality),
 			})
 	return actions
 

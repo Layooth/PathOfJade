@@ -25,6 +25,9 @@ var _player_name: Label
 var _enemy_name: Label
 var _player_hp_text: Label
 var _enemy_hp_text: Label
+## 舞台顶部地图名：秘境显示区域名，镇魔塔显示当前层。
+var _map_title_label: Label
+var _map_title_text: String = ""
 
 var _player_home: Vector2 = Vector2(22, 26)
 var _enemy_home: Vector2 = Vector2(420, 22)
@@ -124,6 +127,20 @@ func _build() -> void:
 	_enemy_hp_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	add_child(_enemy_hp_text)
 
+	# 顶部居中地图名：纯书法文本直接浮于天空留白，不加胶囊底与描边。
+	_map_title_label = ThemeBuilder.label("", ThemeBuilder.FONT_CARD_TITLE,
+		Color("#8C6D46"))
+	ThemeBuilder.apply_font_size(_map_title_label, ThemeBuilder.FONT_CARD_TITLE)
+	ThemeBuilder.apply_brush_bold(_map_title_label)
+	_map_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_map_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_map_title_label.clip_text = true
+	_map_title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_map_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_map_title_label.z_index = 4
+	add_child(_map_title_label)
+	_map_title_label.visible = false
+
 	# 蓄势条并入舞台（原详情卡双条上移，释放首屏空间）
 	_player_charge = ThemeBuilder.progress_bar(ThemeBuilder.COLOR_JADE, 4.0)
 	_player_charge.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -141,6 +158,16 @@ func _build() -> void:
 		node.set_meta("float_active", false)
 		add_child(node)
 		_float_pool.append(node)
+
+
+## 顶部地图标题：秘境界面传区域名，镇魔塔传「镇魔塔 · 第 X 层」。
+func set_map_title(title: String) -> void:
+	_map_title_text = title.strip_edges()
+	if _map_title_label != null:
+		_map_title_label.text = _map_title_text
+		_map_title_label.tooltip_text = _map_title_text
+		_map_title_label.visible = _map_title_text != ""
+	_layout()
 
 
 ## 对战舞台刷新蓄势占比（CombatPanel._process 驱动）
@@ -200,6 +227,10 @@ func _layout() -> void:
 	_enemy_hp_text.position = Vector2(enemy_x, hp_y)
 	_enemy_hp_text.size = Vector2(bar_width, 14)
 	_enemy_hp_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	if _map_title_label != null:
+		var map_w := minf(280.0, maxf(160.0, width - 170.0))
+		_map_title_label.position = Vector2((width - map_w) * 0.5, 1.0)
+		_map_title_label.size = Vector2(map_w, 24.0)
 	queue_redraw()
 
 
@@ -221,12 +252,6 @@ func _draw() -> void:
 		Vector2(width, 100), Vector2(width, 160), Vector2(0, 160),
 	])
 	draw_colored_polygon(front, Color(Color("#D3C9B7"), 0.30))
-	# 中央「交锋」锚点：浅褐圆环 + 交叉双剑暗纹，低对比度融入远山，消除左右空洞
-	var center := Vector2(width * 0.5, 52.0)
-	var ink := Color(Color("#A99B84"), 0.20)
-	draw_arc(center, 24.0, 0.0, TAU, 40, ink, 1.5)
-	draw_line(center + Vector2(-9.0, 9.0), center + Vector2(9.0, -9.0), ink, 2.0)
-	draw_line(center + Vector2(-9.0, -9.0), center + Vector2(9.0, 9.0), ink, 2.0)
 	# 脚底淡墨投影
 	draw_set_transform(_player_home + Vector2(PLAYER_SIZE * 0.5, PLAYER_SIZE - 2.0), 0.0,
 		Vector2(1.0, 0.30))
@@ -468,8 +493,8 @@ func _refresh_enemy(target: EnemyData) -> void:
 	# 动态塔层妖魔按 icon_id 轮换全秘境妖兽造型（确定性哈希，见 DataRegistry）
 	_enemy_icon.set_icon(IconLibrary.get_enemy_icon(target.get_icon_key()), accent)
 	_enemy_name.text = target.display_name
-	# 名牌用品阶字色（含镇魔塔 tower_<floor> 动态妖魔），头目由旁侧 chip 标识
-	ThemeBuilder.apply_enemy_grade_style(_enemy_name, target.id)
+	# 敌我识别：妖兽名统一沉稳朱砂，头目略深；品阶仍由图标/血条承载。
+	ThemeBuilder.apply_enemy_name_style(_enemy_name, target.is_boss)
 	UiMotion.set_afterimage_value(_enemy_bar, 1.0, true)
 
 

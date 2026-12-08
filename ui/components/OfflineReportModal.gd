@@ -103,6 +103,10 @@ func _on_dismiss_pressed() -> void:
 
 
 func show_report(report: Dictionary) -> void:
+	# 热更兜底：老 APK 的 SaveManager 仍可能推送 <600 秒报告；此层直接拦截。
+	var elapsed := int(report.get("seconds", report.get("elapsed_seconds", 0)))
+	if elapsed < 600:
+		return
 	# 宽屏居中且限制最大宽度，窄屏自适应留边
 	var vp_w := get_viewport_rect().size.x
 	if _panel != null:

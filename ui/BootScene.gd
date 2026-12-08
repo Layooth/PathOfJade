@@ -6,8 +6,9 @@ const BG_COLOR: Color = Color("#F7F3E8")
 const LOGIN_SCENE: String = "res://ui/LoginScene.tscn"
 const PATCH_DIR: String = "user://patches"
 const PATCH_STATE_PATH: String = "user://patch_state.json"
-## 当前源码底包已内置的补丁卷数。导出新 APK 前按实际内置内容递增。
-const BASE_PATCH_REV: int = 2
+const LAST_BASE_VERSION_KEY: String = "last_base_app_version"
+## v1.0.2 全新起算：底包不内置热更卷，后续热更从第 1 卷开始。
+const BASE_PATCH_REV: int = 0
 const VERSION_TIMEOUT: float = 3.0
 ## .pck 下载不设总超时；仅在连续 20 秒没有新字节写入时中断
 const DOWNLOAD_STALL_TIMEOUT_MS: int = 20000
@@ -15,6 +16,7 @@ const HTTP_CHUNKS_PER_FRAME: int = 24
 const PROGRESS_TWEEN_TIME: float = 0.25
 const FINISH_HOLD_TIME: float = 0.20
 const UPDATE_RETRY_TEXT: String = "天道卷册摹录中断，请重连后重试"
+const ApkUpdateBridgeScript: Script = preload("res://ui/components/ApkUpdateBridge.gd")
 
 enum DownloadPhase { IDLE, CONNECTING, REQUESTING, BODY, DONE }
 
@@ -197,8 +199,16 @@ func _run_boot() -> void:
 		# 3 秒网络检测超时 / 请求失败：保持不阻断进游
 		await _finish("灵脉暂阻，径直入世")
 		return
+	# 整包检测优先记录，交给登录后的 MainShell 弹窗；热更流程仍照常进行。
+	ApkUpdateBridgeScript.observe_version_data(data)
 	var patches_variant: Variant = data.get("patches", [])
 	var patches: Array = patches_variant if typeof(patches_variant) == TYPE_ARRAY else []
+	# 服务端已清空补丁清单：归零本地旧卷，避免老测试机带着 patch_state/旧 .pck
+	# 继续按第 5 卷请求新版清单而错过重新起算的第 1 卷。
+	if data.has("latest_patch_rev") and int(data["latest_patch_rev"]) <= 0:
+		_reset_local_patches_after_server_reset()
+		await _finish("天道初开，旧卷已清")
+		return
 	# 成功拿到清单就先落一份「热更志」：即使本次已是最新、无需下载，也能在设置里回看
 	if not patches.is_empty():
 		CloudSaveManager.record_patch_notes_in_state(_state, patches)
@@ -343,8 +353,55 @@ func _load_state() -> void:
 			file.close()
 			if typeof(parsed) == TYPE_DICTIONARY:
 				_state = CloudSaveManager.normalize_patch_state(parsed as Dictionary)
+	_reconcile_base_app_version()
 	# 底包基准并入有效卷数；旧档只升不降，字段结构不变
 	_state["current_patch_rev"] = _effective_patch_rev()
+
+
+## 新 APK 覆盖安装后清掉上一版底包的旧 .pck，防止旧卷反向覆盖新源码。
+func _reconcile_base_app_version() -> void:
+	var current := _current_base_app_version()
+	var saved := str(_state.get(LAST_BASE_VERSION_KEY, "")).strip_edges()
+	if saved == "":
+		# 老存档首次升级到本机制：只记录当前底包，不误清仍有效的热更卷。
+		_state[LAST_BASE_VERSION_KEY] = current
+		_save_state()
+		return
+	var cmp := ThemeBuilder.compare_versions(current, saved)
+	if cmp > 0:
+		_clear_all_patch_files()
+		_state["installed_patches"] = []
+		_state["current_patch_rev"] = BASE_PATCH_REV
+		_state[LAST_BASE_VERSION_KEY] = current
+		_save_state()
+		if _status != null:
+			_status.text = "新底包已入世，旧卷已清"
+	elif cmp < 0:
+		_state[LAST_BASE_VERSION_KEY] = current
+		_save_state()
+
+
+func _current_base_app_version() -> String:
+	var version := str(ProjectSettings.get_setting(
+		"application/config/version", "0.0.0")).strip_edges()
+	if version.begins_with("v") or version.begins_with("V"):
+		version = version.substr(1)
+	return version
+
+
+func _clear_all_patch_files() -> void:
+	var dir := DirAccess.open(PATCH_DIR)
+	if dir == null:
+		return
+	dir.list_dir_begin()
+	var name := dir.get_next()
+	while name != "":
+		if not dir.current_is_dir() and (name.ends_with(".pck") \
+				or name.ends_with(".tmp") or name.ends_with(".meta")):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(
+				PATCH_DIR + "/" + name))
+		name = dir.get_next()
+	dir.list_dir_end()
 
 
 func _save_state() -> void:
@@ -701,6 +758,19 @@ func _handle_range_not_satisfiable() -> void:
 	_begin_download(0)
 
 
+## 服务端补丁清单归零时，客户端同步归零：删旧 .pck/.tmp，清 installed 与提示。
+## 不触碰存档；只重置热更状态。已挂载进内存的旧 PCK 无法卸载，下次启动即纯净。
+func _reset_local_patches_after_server_reset() -> void:
+	_cleanup_patch_files("")
+	_state["installed_patches"] = []
+	_state["current_patch_rev"] = 0
+	_state["notes"] = []
+	_state["last_seen_notes_rev"] = 0
+	_loaded_patch_this_boot = false
+	_save_state()
+	_status.text = "天道初开，旧卷已清"
+
+
 func _cleanup_patch_files(keep_filename: String) -> void:
 	var dir := DirAccess.open(PATCH_DIR)
 	if dir == null:
@@ -900,12 +970,59 @@ func _is_editor_debug() -> bool:
 
 
 func _editor_version_text() -> String:
-	return "v%s · 本地调试" % ThemeBuilder.APP_DISPLAY_VERSION
+	return "v%s · 本地调试" % ThemeBuilder.get_display_version()
 
 
 ## 当前有效补丁卷数：底包基准与已安装本地卷取较大者
 func _effective_patch_rev() -> int:
 	return maxi(BASE_PATCH_REV, int(_state.get("current_patch_rev", 0)))
+
+
+## 供设置页 / MainShell 复用：直接读 patch_state.json，口径与 BootScene 启动完全一致
+static func current_effective_rev() -> int:
+	var state := _read_patch_state()
+	return maxi(BASE_PATCH_REV, int(state.get("current_patch_rev", 0)))
+
+
+## 实际已挂载的高卷：只认 installed_patches 中严格高于底包基准的补丁。
+## current_patch_rev 已被抬到 BASE_PATCH_REV，不能用于判断「是否装过更高热更」。
+static func local_installed_rev() -> int:
+	return _installed_rev_from_state(_read_patch_state())
+
+
+static func patch_rev_label(rev: int) -> String:
+	return "天道第 %d 卷" % rev if rev > BASE_PATCH_REV else "天道初开"
+
+
+static func version_text_for_rev(rev: int) -> String:
+	return "v%s · %s" % [ThemeBuilder.get_display_version(), patch_rev_label(rev)]
+
+
+static func _read_patch_state() -> Dictionary:
+	var state := CloudSaveManager.patch_state_defaults()
+	if FileAccess.file_exists(PATCH_STATE_PATH):
+		var file := FileAccess.open(PATCH_STATE_PATH, FileAccess.READ)
+		if file != null:
+			var parsed: Variant = JSON.parse_string(file.get_as_text())
+			file.close()
+			if typeof(parsed) == TYPE_DICTIONARY:
+				state = CloudSaveManager.normalize_patch_state(parsed as Dictionary)
+	return state
+
+
+static func _installed_rev_from_state(state: Dictionary) -> int:
+	var highest := 0
+	var installed: Variant = state.get("installed_patches", [])
+	if typeof(installed) != TYPE_ARRAY:
+		return highest
+	for name in installed:
+		var n := String(name)
+		if not n.begins_with("patch_") or not n.ends_with(".pck"):
+			continue
+		var mid := n.substr(6, n.length() - 10)
+		if mid.is_valid_int():
+			highest = maxi(highest, int(mid))
+	return highest
 
 
 func _needs_download(latest_rev: int) -> bool:
@@ -920,10 +1037,4 @@ func _should_mount_local_rev(rev: int) -> bool:
 func _version_text() -> String:
 	if _is_editor_debug():
 		return _editor_version_text()
-	var rev := 0
-	if _state.has("current_patch_rev"):
-		rev = int(_state.get("current_patch_rev", 0))
-	if rev <= 0:
-		rev = CloudSaveManager.get_current_patch_rev()
-	var patch_text := "天道初开" if rev <= 0 else "天道第 %d 卷" % rev
-	return "v%s · %s" % [ThemeBuilder.APP_DISPLAY_VERSION, patch_text]
+	return version_text_for_rev(_installed_rev_from_state(_state))

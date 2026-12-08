@@ -125,7 +125,7 @@ func _build() -> void:
 	for i in range(4):
 		grid.add_child(_build_farm_cell(i))
 
-	# 双按钮并排：一键收并种（主操作）/ 一键催熟（消耗近阶灵草，可催时鎏金高亮）
+	# 双按钮并排：一键收并种（主操作）/ 一键施肥（消耗近阶灵草，可施肥时鎏金高亮）
 	var farm_actions := ThemeBuilder.hbox(6)
 	box.add_child(farm_actions)
 	_farm_all_button = ThemeBuilder.small_button("一键收并种")
@@ -135,7 +135,7 @@ func _build() -> void:
 	_farm_all_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_farm_all_button.pressed.connect(_on_harvest_all_pressed)
 	farm_actions.add_child(_farm_all_button)
-	_farm_ripen_button = ThemeBuilder.small_button("一键催熟")
+	_farm_ripen_button = ThemeBuilder.small_button("一键施肥")
 	_farm_ripen_button.custom_minimum_size = Vector2(0, ThemeBuilder.TOUCH_MIN)
 	ThemeBuilder.apply_font_size(_farm_ripen_button, ThemeBuilder.FONT_CAPTION)
 	_farm_ripen_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -701,7 +701,7 @@ func _refresh_farm() -> void:
 			_farm_chip.add_theme_color_override("font_color",
 				ThemeBuilder.COLOR_TEXT_SECONDARY)
 	# 底部双按钮：状态签名不变时不动样式（每秒轮询零分配）
-	# 左「一键收并种」：有熟可收/有空可补时高亮；右「一键催熟」：可施肥时鎏金高亮
+	# 左「一键收并种」：有熟可收/有空可补时高亮；右「一键施肥」：可施肥时鎏金高亮
 	var btn_sig := "ready:%d|empty:%d" % [ready, empty]
 	if btn_sig != _farm_btn_sig:
 		_farm_btn_sig = btn_sig
@@ -726,13 +726,13 @@ func _refresh_farm() -> void:
 		_farm_ripen_sig = ripen_sig
 		if ripen_ok:
 			_farm_ripen_button.disabled = false
-			_farm_ripen_button.text = "一键催熟"
+			_farm_ripen_button.text = "一键施肥"
 			_farm_ripen_button.tooltip_text = "为 %d 块生长灵田补施近阶灵草至本轮上限" % growing
 			ThemeBuilder.apply_consume_button(_farm_ripen_button)
 		elif growing <= 0:
 			_farm_ripen_button.disabled = true
-			_farm_ripen_button.text = "暂无可催熟"
-			_farm_ripen_button.tooltip_text = "先在灵田播种，生长中方可催熟"
+			_farm_ripen_button.text = "暂无可施肥"
+			_farm_ripen_button.tooltip_text = "先在灵田播种，生长中方可施肥"
 			ThemeBuilder.apply_consume_button(_farm_ripen_button)
 		else:
 			_farm_ripen_button.disabled = true
@@ -804,10 +804,10 @@ func _on_harvest_all_pressed() -> void:
 	_refresh_farm()
 
 
-## 一键催熟：与 FarmPanel 共用 FarmManager.ripen_all_plots（单出口逻辑）
+## 一键施肥：与 FarmPanel 共用 FarmManager.ripen_all_plots（单出口逻辑）
 func _on_ripen_all_pressed() -> void:
 	if not FarmManager.can_batch_ripen():
-		EventBus.toast.emit("灵肥已足" if FarmManager.count_planted() > 0 else "暂无可催熟")
+		EventBus.toast.emit("灵肥已足" if FarmManager.count_planted() > 0 else "暂无可施肥")
 		return
 	var result := FarmManager.ripen_all_plots()
 	var did := int(result.get("plots", 0))

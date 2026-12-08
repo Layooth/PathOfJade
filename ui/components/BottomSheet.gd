@@ -24,6 +24,17 @@ var _open: bool = false
 var _opened_msec: int = 0
 var _present_token: int = 0
 var _tween: Tween
+## 键盘避让：仅含输入控件的浮层使用上半区定锚，并按真实键盘高度重排。
+var _has_text_input: bool = false
+var _keyboard_logical_h: float = 0.0
+## 强制更新等模态浮层：隐藏「收起」且点击遮罩无效。
+var _modal: bool = false
+var _measured_content_h: float = 0.0
+var _measured_head_h: float = 0.0
+var _measured_chrome_h: float = 0.0
+var _side_margin: float = 8.0
+## 当前详情弹窗的调用方 key（如 inventory:item|q2），供面板在库存变化时原位刷新。
+var _detail_key: String = ""
 
 
 func _ready() -> void:
@@ -31,6 +42,7 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	visible = false
+	set_process(false)
 	_build()
 
 
@@ -101,6 +113,7 @@ func show_info(title_text: String, rows: Array,
 		title_color: Color = ThemeBuilder.COLOR_TEXT) -> void:
 	if _panel == null:
 		_build()
+	_modal = false
 	_restore_legacy_head()
 	_clear(_body)
 	_reset_sheet_size()
@@ -168,13 +181,17 @@ func show_info(title_text: String, rows: Array,
 ##   "tags": Array[{text, color}], "rows": Array[{label, value, color}],
 ##   "note": String, "actions": Array[{text, callback, accent}]
 ## }
-func _show_detail_view(detail: Dictionary) -> void:
+func _show_detail_view(detail: Dictionary, silent: bool = false) -> void:
 	if _panel == null:
 		_build()
+	var reuse_open := silent and _open and visible
+	var keep_scroll := _scroll.scroll_vertical if reuse_open and _scroll != null else -1
+	_detail_key = String(detail.get("key", ""))
 	_clear(_body)
 	_reset_sheet_size()
 	_detail_icon = null
 	_clear(_detail_head)
+	_modal = bool(detail.get("modal", false))
 	_head.visible = false
 	_detail_head.visible = true
 	_body.add_theme_constant_override("separation", 11)
@@ -217,6 +234,7 @@ func _show_detail_view(detail: Dictionary) -> void:
 	ThemeBuilder.apply_font_size(close_button, ThemeBuilder.FONT_BODY)
 	ThemeBuilder.apply_brush_kai(close_button)
 	close_button.pressed.connect(hide_sheet)
+	close_button.visible = not _modal
 	_detail_head.add_child(close_button)
 
 	var card := ThemeBuilder.card_panel(ThemeBuilder.COLOR_CARD_DEEP,
@@ -260,6 +278,14 @@ func _show_detail_view(detail: Dictionary) -> void:
 		_body.add_child(ThemeBuilder.wrap_label(note_text, ThemeBuilder.FONT_BODY_SUB,
 			ThemeBuilder.COLOR_TEXT_SECONDARY))
 
+	# 调用方自定义控件区（如行囊自定义数量出售）：排在数值卡与说明之后、操作按钮之前。
+	for extra_value in detail.get("extras", []):
+		if extra_value is Control:
+			var extra_node := extra_value as Control
+			extra_node.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			extra_node.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+			_body.add_child(extra_node)
+
 	var actions: Array = detail.get("actions", [])
 	if not actions.is_empty():
 		var has_full_width := false
@@ -302,7 +328,7 @@ func _show_detail_view(detail: Dictionary) -> void:
 
 	ThemeBuilder.prepare_touch(_detail_head)
 	ThemeBuilder.prepare_touch(_body)
-	_present()
+	_present(true, reuse_open, keep_scroll)
 
 
 func _make_detail_tag(text_value: String, color: Color) -> PanelContainer:
@@ -318,6 +344,12 @@ func _make_detail_tag(text_value: String, color: Color) -> PanelContainer:
 	return panel
 
 
+## 当前详情浮层是否正为指定调用方 key 展示（库存变化时据此原位刷新数量）。
+func is_detail_open(key: String) -> bool:
+	return key != "" and _detail_key == key and visible and _open \
+		and _detail_head != null and _detail_head.visible
+
+
 ## 详情头图标的屏幕中心，供装备 / 卸下音效与灵纹反馈定位
 func detail_icon_center() -> Vector2:
 	if _detail_icon != null and is_instance_valid(_detail_icon):
@@ -327,6 +359,7 @@ func detail_icon_center() -> Vector2:
 
 ## 恢复旧接口标题头，避免 show_detail 后旧 show_text 仍停留在详情头
 func _restore_legacy_head() -> void:
+	_detail_key = ""
 	if _detail_head != null:
 		_detail_head.visible = false
 	if _head != null:
@@ -484,19 +517,30 @@ func _reset_sheet_size() -> void:
 		_body.reset_size()
 
 
-func _present(play_sound: bool = true) -> void:
+func _present(play_sound: bool = true, silent: bool = false,
+		keep_scroll: int = -1) -> void:
 	var token := _present_token
 	_opened_msec = Time.get_ticks_msec()
-	if play_sound and AudioManager != null:
+	_has_text_input = _contains_text_input(_body)
+	_keyboard_logical_h = _keyboard_height_logical()
+	set_process(true)
+	if play_sound and not silent and AudioManager != null:
 		AudioManager.play_paper()
 	visible = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	move_to_front()
-	# 测量阶段保持透明：玩家看不到锁宽与定高过程，避免首帧高度跳变
-	_panel.modulate = Color(1, 1, 1, 0)
-	_scrim.modulate.a = 0.0
+	if silent:
+		# 原位刷新不重播滑入动效，也不把已显示内容闪成透明
+		_panel.modulate = Color(1, 1, 1, 1)
+		_scrim.modulate.a = 1.0
+	else:
+		# 测量阶段保持透明：玩家看不到锁宽与定高过程，避免首帧高度跳变
+		_panel.modulate = Color(1, 1, 1, 0)
+		_scrim.modulate.a = 0.0
 	var vp := get_viewport_rect().size
-	var extra_side := maxf(0.0, (vp.x - 560.0) * 0.5)
+	# 窄屏保留 8px 侧边安全距，避免字体缩放后内容最小宽把浮层顶出屏幕。
+	var extra_side := maxf(8.0, (vp.x - 560.0) * 0.5)
+	_side_margin = extra_side
 	var sheet_width := maxf(160.0, vp.x - extra_side * 2.0)
 	var inner_width := maxf(120.0, sheet_width - 32.0)
 	_panel.offset_left = extra_side
@@ -535,7 +579,10 @@ func _present(play_sound: bool = true) -> void:
 	if _panel_box != null:
 		separation = float(_panel_box.get_theme_constant("separation", "VBoxContainer"))
 	var chrome_height := SHEET_BASE_PADDING + 4.0 + separation * 2.0
-	var max_height := maxf(MIN_SHEET_HEIGHT, vp.y * SHEET_VIEWPORT_RATIO)
+	_measured_content_h = content_height
+	_measured_head_h = head_height
+	_measured_chrome_h = chrome_height
+	var max_height := _max_sheet_height(vp.y)
 	var target_height := clampf(head_height + content_height + chrome_height,
 		MIN_SHEET_HEIGHT, max_height)
 	var max_body_height := maxf(40.0, target_height - head_height - chrome_height)
@@ -557,16 +604,101 @@ func _present(play_sound: bool = true) -> void:
 		_scroll.custom_minimum_size.y = minf(content_height, max_body_height)
 		_panel.custom_minimum_size.y = target_height
 	_panel_height = _panel.get_combined_minimum_size().y
-	_panel.offset_top = 0.0
-	_panel.offset_bottom = 0.0
+	_apply_panel_geometry(vp.y, _panel_height)
 	_open = true
 	_kill_tween()
+	if silent:
+		# 保持用户原本的滚动位置；内容高度变化时由 ScrollContainer 自行钳制
+		if _scroll != null and keep_scroll >= 0:
+			_scroll.scroll_vertical = keep_scroll
+		return
 	# 统一开启动效：自下 36px 滑入 + 淡入（0.22s QUART），背板同步渐显
 	ThemeBuilder.animate_modal_open(_panel, _scrim, true)
 
 
+func _process(_delta: float) -> void:
+	if not visible or not _open or not _has_text_input:
+		return
+	var kb := _keyboard_height_logical()
+	if absf(kb - _keyboard_logical_h) <= 0.5:
+		return
+	_keyboard_logical_h = kb
+	_refit_for_keyboard()
+
+
+## 输入类浮层：无键盘也固定在上半区；键盘弹起时底边再抬到键盘上方 12px。
+func _max_sheet_height(vp_y: float) -> float:
+	if _has_text_input:
+		var top_margin := vp_y * 0.12
+		var bottom_limit := vp_y - _keyboard_logical_h - 12.0
+		return maxf(MIN_SHEET_HEIGHT, bottom_limit - top_margin)
+	return maxf(MIN_SHEET_HEIGHT, vp_y * SHEET_VIEWPORT_RATIO)
+
+
+func _apply_panel_geometry(vp_y: float, target_height: float) -> void:
+	if _panel == null:
+		return
+	# 横向每帧重新钉死，防止字体缩放/内容最小宽让面板从侧边溢出。
+	_panel.offset_left = _side_margin
+	_panel.offset_right = -_side_margin
+	if not _has_text_input:
+		_panel.offset_top = -_keyboard_logical_h
+		_panel.offset_bottom = -_keyboard_logical_h
+		return
+	var top_margin := vp_y * 0.12
+	var bottom := minf(top_margin + target_height,
+		vp_y - _keyboard_logical_h - 12.0)
+	_panel.offset_top = top_margin - vp_y
+	_panel.offset_bottom = bottom - vp_y
+
+
+func _refit_for_keyboard() -> void:
+	var vp := get_viewport_rect().size
+	var max_height := _max_sheet_height(vp.y)
+	var target_height := clampf(_measured_head_h + _measured_content_h
+		+ _measured_chrome_h, MIN_SHEET_HEIGHT, max_height)
+	var max_body_height := maxf(40.0, target_height - _measured_head_h
+		- _measured_chrome_h)
+	if _scroll != null:
+		_scroll.custom_minimum_size.y = minf(_measured_content_h, max_body_height)
+		await get_tree().process_frame
+		if not is_inside_tree() or not _open:
+			return
+	_panel.custom_minimum_size.y = target_height
+	_panel_height = target_height
+	_apply_panel_geometry(vp.y, target_height)
+
+
+func _keyboard_height_logical() -> float:
+	if not OS.has_feature("mobile"):
+		return 0.0
+	var physical := float(DisplayServer.virtual_keyboard_get_height())
+	if physical <= 0.0:
+		return 0.0
+	var win_h := float(DisplayServer.window_get_size().y)
+	var vp_h := get_viewport_rect().size.y
+	if win_h <= 0.0 or vp_h <= 0.0:
+		return 0.0
+	return clampf(physical * (vp_h / win_h), 0.0, vp_h * 0.6)
+
+
+func _contains_text_input(node: Node) -> bool:
+	if node is TextEdit or node is LineEdit:
+		return true
+	for child in node.get_children():
+		if _contains_text_input(child):
+			return true
+	return false
+
+
+func ensure_control_visible(control: Control) -> void:
+	if _scroll != null and control != null and is_instance_valid(control):
+		_scroll.ensure_control_visible(control)
+
+
 func hide_sheet() -> void:
 	_present_token += 1
+	set_process(false)
 	if not _open:
 		visible = false
 		return
@@ -579,6 +711,7 @@ func hide_sheet() -> void:
 func _finish_hide() -> void:
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_detail_key = ""
 
 
 func _kill_tween() -> void:
@@ -586,7 +719,16 @@ func _kill_tween() -> void:
 		_tween.kill()
 
 
+func _unhandled_input(event: InputEvent) -> void:
+	if not _modal or not visible:
+		return
+	if event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+
+
 func _on_scrim_gui_input(event: InputEvent) -> void:
+	if _modal:
+		return
 	# 打开后的极短时间内忽略遮罩点击，避免触发弹窗的同一触摸序列立即把弹窗关掉
 	if Time.get_ticks_msec() - _opened_msec < 220:
 		return
@@ -674,10 +816,11 @@ func _show_help_cards(title_text: String, rows: Array) -> void:
 	_present()
 
 
-## 新详情弹窗统一入口；detail 结构见 show_detail() 注释
-static func show_detail(detail: Dictionary) -> void:
+## 新详情弹窗统一入口；detail 结构见 _show_detail_view() 注释。
+## silent=true 用于库存变化时的原位刷新：不重播动效、不打断滚动。
+static func show_detail(detail: Dictionary, silent: bool = false) -> void:
 	if instance != null and is_instance_valid(instance):
-		instance._show_detail_view(detail)
+		instance._show_detail_view(detail, silent)
 
 
 static func show_grid(title_text: String, entries: Array, columns: int = 2,

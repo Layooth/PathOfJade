@@ -51,6 +51,12 @@ var auth: Dictionary = {}
 var last_meta: Dictionary = {}
 var server_reachable: bool = false
 
+## 服务端时间锚点：最近可信 server_time + 本进程 ticks 差值
+var _trusted_server_time: int = 0
+var _trusted_anchor_ticks: int = 0
+## 本地玉简签名校验异常（一旦置位，本次进程不再静默加载异常档）
+var local_save_tampered: bool = false
+
 var _device_id: String = ""
 var _is_syncing: bool = false
 var _conflict_paused: bool = false
@@ -62,6 +68,8 @@ var _breakthrough_delay: float = -1.0
 var _auth_expired_notified: bool = false
 ## 归属待确认时的后台上传锁定截止时间（Unix 秒）
 var _owner_guard_until: float = 0.0
+## 天道榜同类型去重；不同榜可并发，杜绝快速切榜互相排队
+var _leaderboard_inflight: Dictionary = {}
 
 
 func _ready() -> void:
@@ -197,13 +205,10 @@ func normalize_patch_state(state: Dictionary) -> Dictionary:
 			var rev := int(note.get("rev", 0))
 			if rev <= 0:
 				continue
-			var body := String(note.get("notes", "")).strip_edges()
-			if body == "":
-				body = PATCH_NOTES_FALLBACK
 			notes.append({
 				"rev": rev,
-				"notes": body,
-				"created_at": String(note.get("created_at", "")),
+				"notes": str(note.get("notes", "")).strip_edges(),
+				"created_at": _normalize_note_time(note.get("created_at", "")),
 			})
 	notes.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return int(a["rev"]) > int(b["rev"]))
@@ -252,13 +257,10 @@ func record_patch_notes_in_state(state: Dictionary, patches: Array) -> void:
 		var rev := int(patch.get("rev", 0))
 		if rev <= 0:
 			continue
-		var body := String(patch.get("notes", "")).strip_edges()
-		if body == "":
-			body = PATCH_NOTES_FALLBACK
 		by_rev[rev] = {
 			"rev": rev,
-			"notes": body,
-			"created_at": String(patch.get("created_at", "")),
+			"notes": str(patch.get("notes", "")).strip_edges(),
+			"created_at": _normalize_note_time(patch.get("created_at", "")),
 		}
 	var merged: Array = []
 	for rev in by_rev.keys():
@@ -273,6 +275,42 @@ func record_patch_notes_in_state(state: Dictionary, patches: Array) -> void:
 ## 近几卷更新说明（倒序）
 func get_patch_notes() -> Array:
 	return read_patch_state().get("notes", [])
+
+
+## 本地某卷缺说明或发布时间时，允许 UI 主动向服务端补全。
+func patch_notes_need_refresh(current_rev: int = -1) -> bool:
+	var notes := get_patch_notes()
+	if notes.is_empty():
+		return true
+	for note_value in notes:
+		if typeof(note_value) != TYPE_DICTIONARY:
+			continue
+		var note: Dictionary = note_value
+		var rev := int(note.get("rev", 0))
+		if current_rev >= 0 and (rev <= 0 or rev > current_rev):
+			continue
+		if String(note.get("notes", "")).strip_edges() == "" \
+				or String(note.get("created_at", "")).strip_edges() == "":
+			return true
+	return false
+
+
+## 轻量 GET /api/version?patch_rev=0 拉全量 patches[]，把真实 notes / 时间写回本地。
+## 热更兼容：老 APK 仅挂载新 .pck 后，更新日志与更新志也能立即看到后台说明。
+func refresh_patch_notes_from_server() -> Array:
+	var result := await fetch_version_info(0)
+	if not bool(result.get("ok", false)):
+		return get_patch_notes()
+	var data: Variant = result.get("data", {})
+	if typeof(data) != TYPE_DICTIONARY:
+		return get_patch_notes()
+	var patches_value: Variant = (data as Dictionary).get("patches", [])
+	if typeof(patches_value) != TYPE_ARRAY:
+		return get_patch_notes()
+	var state := read_patch_state()
+	record_patch_notes_in_state(state, patches_value as Array)
+	write_patch_state(state)
+	return get_patch_notes()
 
 
 func get_last_seen_notes_rev() -> int:
@@ -310,46 +348,23 @@ func get_unseen_patch_notes(current_rev: int = -1) -> Array:
 	return out
 
 
-## RFC3339 → 东八区「YYYY-MM-DD HH:MM」；空值才回退「未记时辰」。
+## 服务端 created_at 为 Unix 秒；旧档可能存 RFC3339 或自定义文本。
+func _normalize_note_time(value: Variant) -> String:
+	var formatted := format_patch_date(str(value))
+	return "" if formatted == "未记时辰" else formatted
+
+
+## Unix 秒 / RFC3339 → 设备本地时区「YYYY-MM-DD HH:MM」；空值才回退「未记时辰」。
 ## 保留旧档已有的纯日期 / 自定义时间字符串原样展示，不丢服务端数据。
 func format_patch_date(created_at: String) -> String:
 	var raw := created_at.strip_edges()
 	if raw == "":
 		return "未记时辰"
-	var t_pos := raw.find("T")
-	if t_pos <= 0:
-		return raw
-	var date_part := raw.substr(0, t_pos)
-	var time_part := raw.substr(t_pos + 1)
-	var delta_hours := 0.0
-	if time_part.ends_with("Z"):
-		# 服务端 UTC：统一换算到东八区展示
-		delta_hours = 8.0
-		time_part = time_part.substr(0, time_part.length() - 1)
-	else:
-		var sign_pos := time_part.find("+")
-		if sign_pos < 0:
-			sign_pos = time_part.find("-", 1)
-		if sign_pos >= 0:
-			var offset_text := time_part.substr(sign_pos + 1)
-			var off_h := int(offset_text.substr(0, 2)) if offset_text.length() >= 2 else 0
-			var off_m := int(offset_text.substr(3, 2)) if offset_text.length() >= 5 else 0
-			var offset := float(off_h) + float(off_m) / 60.0
-			if time_part[sign_pos] == "-":
-				offset = -offset
-			delta_hours = 8.0 - offset
-			time_part = time_part.substr(0, sign_pos)
-	if time_part.length() < 5:
-		return raw
-	var stamp := Time.get_unix_time_from_datetime_string(
-		date_part + "T" + time_part.substr(0, 5) + ":00Z")
+	var stamp := GameFormulas.parse_server_unix(raw)
 	if stamp <= 0:
 		return raw
-	stamp += int(round(delta_hours * 3600.0))
-	var formatted := Time.get_datetime_string_from_unix_time(stamp, false)
-	if formatted.length() >= 16:
-		return formatted.substr(0, 10) + " " + formatted.substr(11, 5)
-	return raw
+	var formatted := GameFormulas.format_local_unix(stamp, true)
+	return formatted if formatted != "" else raw
 
 
 func has_token() -> bool:
@@ -475,6 +490,25 @@ func _apply_auth(data: Dictionary) -> void:
 
 # ---------------------------------------------------------------- HTTP
 
+## 记录服务端可信时间锚点；重复响应只取更新的时间戳，避免乱序回拨。
+func set_server_time(server_time: int) -> void:
+	var stamp := maxi(0, server_time)
+	if stamp <= 0:
+		return
+	var now_ticks := Time.get_ticks_msec()
+	if _trusted_server_time <= 0 or stamp > _trusted_server_time:
+		_trusted_server_time = stamp
+		_trusted_anchor_ticks = now_ticks
+
+
+## 可信当前时间：已联网同步过则与系统墙钟解耦；从未联网才回退系统时间。
+func get_trusted_unix_time() -> int:
+	if _trusted_server_time > 0:
+		var elapsed := maxf(0.0, float(Time.get_ticks_msec() - _trusted_anchor_ticks)) / 1000.0
+		return _trusted_server_time + int(floor(elapsed))
+	return int(Time.get_unix_time_from_system())
+
+
 func _request(method: int, path: String, body: Variant = null, token: String = "",
 		timeout: float = HTTP_TIMEOUT) -> Dictionary:
 	var http := HTTPRequest.new()
@@ -501,6 +535,8 @@ func _request(method: int, path: String, body: Variant = null, token: String = "
 	var envelope: Dictionary = parsed if typeof(parsed) == TYPE_DICTIONARY else {}
 	var data_variant: Variant = envelope.get("data", {})
 	var data: Dictionary = data_variant if typeof(data_variant) == TYPE_DICTIONARY else {}
+	if data.has("server_time"):
+		set_server_time(int(data.get("server_time", 0)))
 
 	var ok := result_code == HTTPRequest.RESULT_SUCCESS \
 		and http_code >= 200 and http_code < 300 \
@@ -571,22 +607,115 @@ func local_summary() -> Dictionary:
 		realm_name = String(realm.display_name).split(" · ")[0]
 	return {
 		"realm_name": realm_name,
+		"realm_order": clampi(GameState.get_realm_index(), 0, 30),
+		"cultivation_xp": maxf(0.0, float(GameState.cultivation_xp)),
+		"tower_floor": maxi(0, int(GameState.tower_highest_floor)),
 		"spirit_stones": GameFormulas.format_num(
 			float(GameState.get_item_count(DataRegistry.SPIRIT_STONE))),
 		"play_seconds": int(float(GameState.stats.get("play_seconds", 0.0))),
 		"save_rev": int(auth.get("local_save_rev", 0)),
 		"updated_at": int(auth.get("last_sync_at", 0)),
+		"saved_at": _local_save_mtime(),
 	}
+
+
+func _local_save_mtime() -> int:
+	if FileAccess.file_exists("user://save_data.json"):
+		return FileAccess.get_modified_time("user://save_data.json")
+	return 0
 
 
 func cloud_summary_from_meta(data: Dictionary) -> Dictionary:
 	return {
+		"exists": bool(data.get("exists", true)),
 		"realm_name": String(data.get("realm_name", "未知境界")),
+		"realm_order": int(data.get("realm_order", 0)),
+		"cultivation_xp": maxf(0.0, float(data.get("cultivation_xp", 0.0))),
+		"tower_floor": maxi(0, int(data.get("tower_floor", 0))),
 		"spirit_stones": String(data.get("spirit_stones", "0")),
 		"play_seconds": int(data.get("play_seconds", 0)),
 		"save_rev": int(data.get("save_rev", 0)),
 		"updated_at": int(data.get("updated_at", 0)),
+		"saved_at": int(data.get("updated_at", 0)),
 	}
+
+
+## 进度倒退防线：返回非空字符串即禁止非 force 上传，并强制进入仲裁。
+func _progress_conflict_reason(local: Dictionary, cloud: Dictionary) -> String:
+	if cloud.has("exists") and not bool(cloud.get("exists", true)):
+		return ""
+	var local_order := int(local.get("realm_order", 0))
+	var cloud_order := int(cloud.get("realm_order", 0))
+	var local_play := int(local.get("play_seconds", 0))
+	var cloud_play := int(cloud.get("play_seconds", 0))
+	var local_rev := int(local.get("save_rev", 0))
+	var cloud_rev := int(cloud.get("save_rev", 0))
+	if cloud_order > local_order:
+		return "cloud_realm_higher"
+	if cloud_play > local_play + 300:
+		return "cloud_time_longer"
+	if local_play < 180 and local_order <= 1 and (cloud_play >= 300 or cloud_order > 1):
+		return "local_new_weak"
+	if local_rev == 0 and cloud_rev > 0:
+		return "local_rev_zero"
+	return ""
+
+
+func _raise_conflict(cloud_data: Dictionary, reason: String) -> void:
+	_conflict_paused = true
+	_auto_sync_accum = 0.0
+	_breakthrough_delay = -1.0
+	var cloud := cloud_summary_from_meta(cloud_data)
+	if reason != "":
+		cloud["conflict_reason"] = reason
+	save_conflict_detected.emit(local_summary(), cloud)
+
+
+## 非 force 上传前的云端口径复核；获取失败也按“无法确认”暂缓，绝不冒险覆盖。
+func _guard_upload_against_cloud() -> Dictionary:
+	var meta := await fetch_meta()
+	if not bool(meta.get("ok", false)):
+		return {"blocked": true, "result": {
+			"ok": false, "http": 0, "code": -9,
+			"message": "无法确认云端进度，已暂缓上传", "data": {}}}
+	var data: Dictionary = meta.get("data", {})
+	last_meta = data
+	if not bool(data.get("exists", false)):
+		return {"blocked": false}
+	var reason := _progress_conflict_reason(local_summary(), data)
+	if reason == "":
+		return {"blocked": false}
+	_raise_conflict(data, reason)
+	return {"blocked": true, "result": {
+		"ok": false, "http": 0, "code": -9,
+		"message": "云端进度更高，已暂缓上传，请先仲裁", "data": data}}
+
+
+## 榜单摘要签名：境界下标 / 当前境界修为 / 镇魔塔最高层 / 灵石。
+## 只在四者变化时触发「进榜前按需补传」，避免每次打开天道榜都白发一次云档。
+func local_summary_signature() -> String:
+	return "%d|%d|%d|%d" % [
+		GameState.get_realm_index(),
+		int(GameState.cultivation_xp),
+		GameState.tower_highest_floor,
+		GameState.get_item_count(DataRegistry.SPIRIT_STONE)]
+
+
+func needs_summary_sync() -> bool:
+	if is_offline_mode or not has_token():
+		return false
+	# 云端已有更新版本时走正常冲突/拉取流程，绝不因打开天道榜强行覆盖云端
+	if int(last_meta.get("save_rev", 0)) > int(auth.get("local_save_rev", 0)):
+		return false
+	return String(auth.get("last_summary_sig", "")) != local_summary_signature()
+
+
+## 天道榜打开 / 手动刷新前的按需同步：摘要未曾变化时零网络开销。
+func sync_summary_if_needed() -> bool:
+	if not needs_summary_sync() or _is_syncing:
+		return false
+	var result: Dictionary = await upload_save(false)
+	return bool(result.get("ok", false))
 
 
 # ---------------------------------------------------------------- 云篆
@@ -634,13 +763,21 @@ func check_cloud_meta() -> Dictionary:
 			new_account_choice_required.emit(local_summary())
 			return {"ok": true, "conflict": true, "owner_mismatch": true,
 				"message": "需确认本地进度归属"}
-		return await upload_save(false)
+		return await upload_save(false, true)
 	# 云端有档但归属不是当前账号：绝不能拿 A 的本地档覆盖 B 的云端
 	if owner_uid != current_uid:
 		_block_owner_sync()
-		save_conflict_detected.emit(local_summary(), cloud_summary_from_meta(data))
+		var owner_cloud := cloud_summary_from_meta(data)
+		owner_cloud["conflict_reason"] = "owner_mismatch"
+		save_conflict_detected.emit(local_summary(), owner_cloud)
 		return {"ok": true, "conflict": true, "owner_mismatch": true,
 			"message": "本地玉简归属与当前仙籍不一致"}
+	# 进度倒退防线优先于版本比较：云端进度更高时绝不静默下载或上传。
+	var guard_reason := _progress_conflict_reason(local_summary(), data)
+	if guard_reason != "":
+		_raise_conflict(data, guard_reason)
+		return {"ok": true, "conflict": true,
+			"message": "云端进度更高，需仲裁"}
 	var cloud_rev := int(data.get("save_rev", 0))
 	var local_rev := int(auth.get("local_save_rev", 0))
 	if cloud_rev > local_rev:
@@ -648,11 +785,10 @@ func check_cloud_meta() -> Dictionary:
 		# 本地仍有进度则弹冲突二选一，绝不自动覆盖
 		if local_rev <= 0 and not SaveManager.has_save():
 			return await download_save()
-		_conflict_paused = true
-		save_conflict_detected.emit(local_summary(), cloud_summary_from_meta(data))
+		_raise_conflict(data, "cloud_revision_newer")
 		return {"ok": true, "conflict": true, "message": "云端玉简较新"}
 	if local_rev > cloud_rev:
-		return await upload_save(false)
+		return await upload_save(false, true)
 	return {"ok": true, "conflict": false, "message": ""}
 
 
@@ -666,7 +802,7 @@ func fetch_meta() -> Dictionary:
 	return result
 
 
-func upload_save(force: bool = false) -> Dictionary:
+func upload_save(force: bool = false, skip_progress_guard: bool = false) -> Dictionary:
 	if is_offline_mode:
 		return {"ok": false, "http": 0, "code": -2, "message": "当前为离线单机模式", "data": {}}
 	if not has_token():
@@ -676,6 +812,16 @@ func upload_save(force: bool = false) -> Dictionary:
 			"message": "本地玉简归属待确认，已暂缓自动上传", "data": {}}
 	if _is_syncing:
 		return {"ok": false, "http": 0, "code": -6, "message": "正在同步", "data": {}}
+	if not force and _conflict_paused:
+		return {"ok": false, "http": 0, "code": -8,
+			"message": "云端冲突待仲裁，已暂缓上传", "data": {}}
+	if not force and not skip_progress_guard:
+		var guard: Dictionary = await _guard_upload_against_cloud()
+		if bool(guard.get("blocked", false)):
+			var blocked: Dictionary = guard.get("result", {})
+			return blocked if not blocked.is_empty() else {
+				"ok": false, "http": 0, "code": -9,
+				"message": "云端进度更高，已暂缓上传", "data": {}}
 
 	_is_syncing = true
 	# 先本地落盘再打包：保证「立即上传」时云端与本地玉简完全一致
@@ -711,6 +857,7 @@ func upload_save(force: bool = false) -> Dictionary:
 		auth["local_save_rev"] = int(data.get("save_rev", int(auth.get("local_save_rev", 0))))
 		auth["last_sync_at"] = int(data.get("updated_at", Time.get_unix_time_from_system()))
 		auth["last_save_owner_uid"] = int(auth.get("uid", 0))
+		auth["last_summary_sig"] = local_summary_signature()
 		_save_auth()
 		_conflict_paused = false
 		_release_owner_sync_guard()
@@ -723,8 +870,8 @@ func upload_save(force: bool = false) -> Dictionary:
 		var cloud_data: Dictionary = result.get("data", {})
 		if cloud_data.is_empty():
 			cloud_data = last_meta
-		_conflict_paused = true
-		save_conflict_detected.emit(local_summary(), cloud_summary_from_meta(cloud_data))
+		var reason := _progress_conflict_reason(local_summary(), cloud_data)
+		_raise_conflict(cloud_data, reason if reason != "" else "cloud_revision_newer")
 	return result
 
 
@@ -757,9 +904,12 @@ func download_save() -> Dictionary:
 	if not SaveManager.import_save_json(text):
 		_is_syncing = false
 		return {"ok": false, "message": "云端玉简格式不被识别", "data": {}}
+	SaveManager.clear_tamper_state()
+	local_save_tampered = false
 	auth["local_save_rev"] = int(data.get("save_rev", 0))
 	auth["last_sync_at"] = int(data.get("updated_at", Time.get_unix_time_from_system()))
 	auth["last_save_owner_uid"] = int(auth.get("uid", 0))
+	auth["last_summary_sig"] = local_summary_signature()
 	_conflict_paused = false
 	_release_owner_sync_guard()
 	_breakthrough_delay = -1.0
@@ -787,24 +937,48 @@ func resolve_new_account_choice(reset_local: bool) -> Dictionary:
 	return result
 
 
+## 检查更新：GET /api/version（公开接口，无需 JWT），与 BootScene 共用服务端口径。
+func fetch_version_info(patch_rev: int) -> Dictionary:
+	return await _request(HTTPClient.METHOD_GET,
+		"/api/version?patch_rev=%d" % maxi(0, patch_rev), null, "", HTTP_TIMEOUT)
+
+
+## 问题反馈：POST /api/feedback。需 JWT；返回 ok / http / code / message / data。
+func submit_feedback(category: String, content: String, meta: Dictionary) -> Dictionary:
+	if is_offline_mode or not has_token():
+		return {"ok": false, "http": 0, "code": 4010,
+			"message": "请先登录仙籍再呈报", "data": {}}
+	var body := {
+		"category": category,
+		"content": content,
+		"app_version": String(meta.get("app_version", "")),
+		"patch_rev": int(meta.get("patch_rev", 0)),
+		"platform": String(meta.get("platform", "")),
+		"realm_name": String(meta.get("realm_name", "")),
+	}
+	return await _request(HTTPClient.METHOD_POST, "/api/feedback", body,
+		String(auth.get("token", "")), HTTP_TIMEOUT)
+
+
 ## 天道榜：GET /api/leaderboard。离线/未登录不发请求，直接触发友好提示。
 ## 仅在面板打开或手动刷新时调用，内部不轮询。
 func fetch_leaderboard(board_type: String = "realm", limit: int = 50) -> void:
 	var kind := board_type.strip_edges()
 	if kind != "realm" and kind != "tower" and kind != "stones":
 		kind = "realm"
-	var take := clampi(limit, 1, 100)
-	if is_offline_mode:
-		leaderboard_loaded.emit(false, kind, {},
-			"当前为闭关独修，登录仙籍后可观览天道榜")
+	if bool(_leaderboard_inflight.get(kind, false)):
 		return
-	if not has_token():
+	_leaderboard_inflight[kind] = true
+	var take := clampi(limit, 1, 100)
+	if is_offline_mode or not has_token():
+		_leaderboard_inflight[kind] = false
 		leaderboard_loaded.emit(false, kind, {},
 			"当前为闭关独修，登录仙籍后可观览天道榜")
 		return
 	var path := "/api/leaderboard?type=%s&limit=%d" % [kind, take]
 	var result := await _request(HTTPClient.METHOD_GET, path, null,
 		String(auth.get("token", "")), LEADERBOARD_TIMEOUT)
+	_leaderboard_inflight[kind] = false
 	var message := String(result.get("message", ""))
 	var data: Dictionary = result.get("data", {})
 	if not bool(result.get("ok", false)):
@@ -869,10 +1043,21 @@ func claim_mail(mail_id: int) -> void:
 		reward = {
 			"mail_id": int(data.get("mail_id", mail_id)),
 			"spirit_stones": maxi(0, int(data.get("spirit_stones", 0))),
+			# 旧 APK 不会执行这段 AutoLoad 新代码；MailPanel 侧会从列表缓存兜底补齐。
+			"alliance_points": maxi(0, int(data.get("alliance_points", 0))),
 			"items": data.get("items", []),
 		}
 	mail_claimed.emit(bool(result.get("ok", false)), mail_id, reward,
 		String(result.get("message", "")))
+
+
+## 玩家端软删除传书：仅隐藏当前 uid 的列表项，不触碰全服邮件本体。
+func delete_mail(mail_id: int) -> Dictionary:
+	if not _is_mail_ready():
+		return {"ok": false, "http": 0, "code": 4010,
+			"message": MAIL_OFFLINE_TEXT, "data": {}}
+	return await _request(HTTPClient.METHOD_POST, "/api/mail/delete",
+		{"mail_id": mail_id}, String(auth.get("token", "")), MAIL_TIMEOUT)
 
 
 func set_unread_mail_count(value: int) -> void:

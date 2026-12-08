@@ -99,7 +99,10 @@ func _compact_duration(sec: float) -> String:
 ## 倒计时与库存同行拆色：[浓墨]剩余 …[次要灰] · 存…
 func _remain_text(index: int, crop_id: String) -> String:
 	if FarmManager.is_mature(index):
-		return "[color=%s]已成熟[/color]" % ThemeBuilder.hex(ThemeBuilder.COLOR_TEXT_JADE)
+		return "[color=%s]可收获[/color][color=%s] · 存%s[/color]" % [
+			ThemeBuilder.hex(ThemeBuilder.COLOR_TEXT_JADE),
+			ThemeBuilder.hex(ThemeBuilder.COLOR_TEXT_SECONDARY),
+			GameFormulas.format_num(float(GameState.get_item_count(crop_id)))]
 	return "[color=%s]剩余 %s[/color][color=%s] · 存%s[/color]" % [
 		ThemeBuilder.hex(ThemeBuilder.COLOR_TEXT_PRIMARY),
 		_compact_duration(FarmManager.get_remaining(index)),
@@ -265,6 +268,7 @@ func _apply_width(workspace_width: float) -> void:
 			_right_col.reparent(target, false)
 		if wide and _left_col != null:
 			_body.move_child(_right_col, _left_col.get_index() + 1)
+	call_deferred("_equalize_plot_cards")
 
 
 func _is_wide() -> bool:
@@ -282,8 +286,27 @@ func _rebuild() -> void:
 		var card := _build_plot_card(i)
 		_plots_box.add_child(card)
 		_plot_cards.append(card)
+	call_deferred("_equalize_plot_cards")
 	_refresh_summary()
 	_refresh_seed_overview()
+
+
+## 空地 / 生长 / 已施足 / 成熟内容行数不同：按最高卡统一四张卡最小高，
+## 避免 2×2 网格两行各自取高导致错位。
+func _equalize_plot_cards() -> void:
+	# 先等一帧让旧布局失效，再清掉旧自定义高，避免读回上一次的缓存最小值。
+	await get_tree().process_frame
+	for card in _plot_cards:
+		if card != null and is_instance_valid(card):
+			card.custom_minimum_size = Vector2(0, 148)
+	await get_tree().process_frame
+	var target_h := 148.0
+	for card in _plot_cards:
+		if card != null and is_instance_valid(card):
+			target_h = maxf(target_h, card.get_combined_minimum_size().y)
+	for card in _plot_cards:
+		if card != null and is_instance_valid(card):
+			card.custom_minimum_size = Vector2(0, target_h)
 
 
 ## 灵种匣：持有灵种列表，宽屏可直接点选播种（点地块 → 点灵种）
@@ -482,59 +505,42 @@ func _build_plot_card(index: int) -> PanelContainer:
 	title_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_row.add_child(title_col)
 	var plot_name := PLOT_NAMES[index] if index < PLOT_NAMES.size() else str(index + 1)
-	title_col.add_child(ThemeBuilder.card_title_label("%s号灵田" % plot_name))
+	var planted := unlocked and seed_id != ""
+	var title_label: Label
+	if planted:
+		title_label = ThemeBuilder.card_title_label(DataRegistry.get_item_name(crop_id))
+		ThemeBuilder.apply_item_grade_style(title_label, crop_id)
+	else:
+		title_label = ThemeBuilder.card_title_label("%s号灵田" % plot_name)
+	title_col.add_child(title_label)
 	var state_text := "未开垦"
 	var state_color := ThemeBuilder.COLOR_TEXT_DIM
 	var fert_count := FarmManager.get_fertilize_count(index)
 	if mature:
-		state_text = "可收割"
+		if fert_count > 0:
+			state_text = "已成熟 · 产量 +%d%%" % int(round(
+				FarmManager.get_plot_yield_bonus(index) * 100.0))
+		else:
+			state_text = "已成熟 · 基础产量"
 		state_color = ThemeBuilder.COLOR_JADE
 	elif seed_id != "":
-		state_text = "生长中"
-		state_color = ThemeBuilder.COLOR_AMBER
-	elif unlocked:
-		state_text = "空闲"
-	# 灵肥进度与产量叠加显性化：「生长中 · 灵肥 1/3 · 产量+20%」
-	var state_row_text := state_text
-	if seed_id != "":
 		if fert_count >= FarmManager.MAX_FERT_PER_GROWTH:
-			state_row_text += " · 已施足 (3/3)"
+			state_text = "已施足 (3/3) · 产量 +%d%%" % int(round(
+				FarmManager.get_plot_yield_bonus(index) * 100.0))
+			state_color = ThemeBuilder.COLOR_JADE
 		else:
-			state_row_text += " · 灵肥 %d/3" % fert_count
-		if fert_count > 0:
-			state_row_text += "[color=%s] · 产量+%d%%[/color]" % [
-				ThemeBuilder.hex(ThemeBuilder.COLOR_TEXT_JADE),
-				int(round(FarmManager.get_plot_yield_bonus(index) * 100.0))]
-	if state_row_text.find("[color") >= 0:
-		var state_rich := ThemeBuilder.bbcode_label(
-			"[color=%s]%s[/color]" % [ThemeBuilder.hex(state_color), state_row_text],
-			ThemeBuilder.FONT_CAPTION)
-		title_col.add_child(state_rich)
-	else:
-		title_col.add_child(ThemeBuilder.label(state_text, ThemeBuilder.FONT_CAPTION, state_color))
-
-	# 状态副文固定一行：未开垦也有说明，避免只有标题导致卡片高度不齐
-	var sub_text := "未开垦，可于仙坊阁开垦。"
-	var sub_color := ThemeBuilder.COLOR_TEXT_MUTED
-	if unlocked:
-		if seed_id == "":
-			sub_text = "空闲地块，轻触播种。"
-			sub_color = ThemeBuilder.COLOR_TEXT_SECONDARY
-		elif mature:
-			sub_text = "灵田已熟，可即刻收割。"
-			sub_color = ThemeBuilder.COLOR_TEXT_JADE
-		else:
-			sub_text = "灵肥已施足 (3/3)。" \
-				if fert_count >= FarmManager.MAX_FERT_PER_GROWTH \
-				else "灵田生长中，可施近阶灵肥（%d/3）。" % fert_count
-			sub_color = ThemeBuilder.COLOR_TEXT_SECONDARY
-	var state_sub := ThemeBuilder.label(sub_text, ThemeBuilder.FONT_CAPTION, sub_color)
-	# 固定单行：窄卡片只省略不换行，保证四张卡描述区高度完全一致
-	state_sub.clip_text = true
-	state_sub.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	state_sub.custom_minimum_size = Vector2(0, 18)
-	state_sub.tooltip_text = sub_text
-	box.add_child(state_sub)
+			state_text = "生长中 · 灵肥 %d/3" % fert_count
+			state_color = ThemeBuilder.COLOR_AMBER
+	elif unlocked:
+		state_text = "空田待播"
+		state_color = ThemeBuilder.COLOR_TEXT_SECONDARY
+	# 状态副行独占整卡宽度，避免被图标挤窄后折行/截断。
+	# 只做单行完整展示，不使用省略号；四卡高度由 _equalize_plot_cards 统一。
+	var state_label := ThemeBuilder.label(state_text, ThemeBuilder.FONT_CAPTION,
+		state_color)
+	state_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ThemeBuilder.apply_font_size(state_label, ThemeBuilder.FONT_CAPTION)
+	box.add_child(state_label)
 	# 描述区与底部按钮之间弹性占位，压住按钮底边对齐
 	box.add_child(_plot_elastic_space())
 
@@ -557,14 +563,6 @@ func _build_plot_card(index: int) -> PanelContainer:
 		box.add_child(plant_button)
 		return card
 
-	# 单行收获物名（去掉「XXX种 →」冗余前缀），品阶字色 + 省略号防贴边
-	var crop_label := ThemeBuilder.label(DataRegistry.get_item_name(crop_id),
-		ThemeBuilder.FONT_BODY_SUB)
-	ThemeBuilder.apply_item_grade_style(crop_label, crop_id)
-	crop_label.clip_text = true
-	crop_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	box.add_child(crop_label)
-
 	# 灵田生长条统一暖金棕胶囊（成熟与否由「可收获」徽记表达，不靠条色）
 	var bar := ThemeBuilder.progress_bar_grow()
 	bar.value = FarmManager.get_progress(index)
@@ -586,7 +584,7 @@ func _build_plot_card(index: int) -> PanelContainer:
 	info_row.add_child(remain)
 
 	if mature:
-		var harvest_button := ThemeBuilder.small_button("收割")
+		var harvest_button := ThemeBuilder.small_button("收获")
 		harvest_button.custom_minimum_size = Vector2(0, ThemeBuilder.TOUCH_MIN)
 		harvest_button.add_theme_color_override("font_color", ThemeBuilder.COLOR_JADE)
 		harvest_button.pressed.connect(_on_harvest_pressed.bind(index))
@@ -594,18 +592,17 @@ func _build_plot_card(index: int) -> PanelContainer:
 	else:
 		_plot_refs.append({"index": index, "bar": bar, "remain": remain,
 			"icon": icon_frame, "crop_id": crop_id, "stage": stage})
-		# 施灵肥：只显示近阶灵草；每轮最多 3 次。按钮文案同时显示灵肥进度。
+		# 施灵肥：只显示近阶灵草；每轮最多 3 次。按钮不再拼草药名，避免窄卡截断。
 		var plan := FarmManager.get_best_fertilizer_herb(
 			FarmManager.preferred_fertilizer_herb, index)
 		var fert_row := ThemeBuilder.hbox(6)
 		fert_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		box.add_child(fert_row)
-		var fertilize_button := ThemeBuilder.small_button("施灵肥（需近阶灵草）")
+		var fertilize_button := ThemeBuilder.small_button("施灵肥")
 		fertilize_button.custom_minimum_size = Vector2(0, ThemeBuilder.TOUCH_MIN)
 		fertilize_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		ThemeBuilder.apply_font_size(fertilize_button, ThemeBuilder.FONT_BODY_SUB)
 		fertilize_button.clip_text = true
-		fertilize_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		if fert_count >= FarmManager.MAX_FERT_PER_GROWTH:
 			fertilize_button.text = "已施足"
 			fertilize_button.disabled = true
@@ -618,12 +615,9 @@ func _build_plot_card(index: int) -> PanelContainer:
 				ThemeBuilder.COLOR_TEXT_MUTED)
 			fertilize_button.tooltip_text = "需近阶灵草（灵草阶位最多低于作物 1 阶）"
 		else:
-			var herb_id := String(plan["item_id"])
-			fertilize_button.text = "灵肥 %s×%d (%d/3)" % [
-				DataRegistry.get_item_name(herb_id), int(plan["count_needed"]), fert_count]
 			fertilize_button.add_theme_color_override("font_color",
 				ThemeBuilder.COLOR_TEXT_JADE)
-			fertilize_button.tooltip_text = "近阶灵草 · 每轮最多 3 次"
+			fertilize_button.tooltip_text = "施放近阶灵草 · 每轮最多 3 次"
 		fertilize_button.pressed.connect(_on_fertilize_pressed.bind(index))
 		fert_row.add_child(fertilize_button)
 		var pick_button := ThemeBuilder.small_button("选草")
@@ -732,7 +726,7 @@ func _set_right_button_mode(mode: String, count: int) -> void:
 			_replant_button.pressed.connect(_on_plant_all_pressed)
 		"ripen":
 			var can_ripen := FarmManager.can_batch_ripen()
-			_replant_button.text = "一键催熟" if can_ripen else "灵肥已足"
+			_replant_button.text = "一键施肥" if can_ripen else "灵肥已足"
 			_replant_button.disabled = not can_ripen
 			_replant_button.tooltip_text = "" if can_ripen \
 				else "生长中地块已施满 3 次，或无近阶灵草"
@@ -765,7 +759,7 @@ func _apply_right_button_style(gold: bool) -> void:
 		ThemeBuilder.COLOR_TEXT_MUTED)
 
 
-## 一键催熟：所有生长中地块连续施肥至成熟或草药耗尽（逻辑在 FarmManager 单出口）
+## 一键施肥：所有生长中地块连续施肥至成熟或草药耗尽（逻辑在 FarmManager 单出口）
 func _on_ripen_all_pressed() -> void:
 	var result := FarmManager.ripen_all_plots()
 	var did := int(result.get("plots", 0))
@@ -1177,7 +1171,7 @@ func _herb_stock_count() -> int:
 	return n
 
 
-## 「选草化肥」浮层：一行剩余时长 + 一键催熟主卡 + 每种灵草独立小卡。
+## 「选草化肥」浮层：一行剩余时长 + 一键施肥主卡 + 每种灵草独立小卡。
 ## 肥力/消耗/次数口径与 FarmManager 完全一致，不在弹窗重复图解规则。
 func _show_fertilize_sheet(index: int) -> void:
 	if FarmManager.is_empty(index) or FarmManager.is_mature(index):
@@ -1215,7 +1209,7 @@ func _show_fertilize_sheet(index: int) -> void:
 		ThemeBuilder.FONT_BODY_SUB, ThemeBuilder.COLOR_TEXT_PRIMARY)
 	ThemeBuilder.apply_font_size(quick_desc, ThemeBuilder.FONT_BODY_SUB)
 	quick_col.add_child(quick_desc)
-	var quick_button := ThemeBuilder.button("灵肥已足" if full else "一键催熟")
+	var quick_button := ThemeBuilder.button("灵肥已足" if full else "一键施肥")
 	quick_button.custom_minimum_size = Vector2(96, ThemeBuilder.TOUCH_MIN)
 	quick_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	quick_button.disabled = full or plan.is_empty()

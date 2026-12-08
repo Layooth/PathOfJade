@@ -3,6 +3,8 @@ extends Control
 ## 玉简云篆冲突仲裁：本地 / 云端双卡对比 + 二选一。
 ## 最大宽 410px，450 竖屏左右各留 20px；所有按钮等宽 + clip_text。
 
+const PatchNotesBridgeScript: Script = preload("res://ui/components/PatchNotesBridge.gd")
+
 signal closed
 
 var _card: PanelContainer
@@ -18,6 +20,8 @@ var _keep_button: Button
 var _busy: bool = false
 var _confirm_only: bool = false
 var _mode: String = "conflict"
+var _cloud_higher: bool = false
+var _awaiting_overwrite_confirm: bool = false
 
 
 func _ready() -> void:
@@ -53,11 +57,11 @@ func _ready() -> void:
 	_desc_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(_desc_label)
 
-	var local_block := _make_info_block("本地玉简", false)
+	var local_block := _make_info_block("本机存档")
 	box.add_child(local_block["panel"])
 	_local_values = local_block["values"]
 
-	var cloud_block := _make_info_block("云端玉简", true)
+	var cloud_block := _make_info_block("云端存档")
 	_cloud_block = cloud_block["panel"]
 	box.add_child(_cloud_block)
 	_cloud_values = cloud_block["values"]
@@ -94,7 +98,7 @@ func _ready() -> void:
 	buttons.add_child(_keep_button)
 
 
-func _make_info_block(title_text: String, with_time: bool) -> Dictionary:
+func _make_info_block(title_text: String) -> Dictionary:
 	var panel := ThemeBuilder.card_panel(ThemeBuilder.COLOR_CARD_DEEP,
 		ThemeBuilder.COLOR_BORDER, 10, 10)
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -105,10 +109,9 @@ func _make_info_block(title_text: String, with_time: bool) -> Dictionary:
 	box.add_child(head)
 
 	var rows: Array = [
-		["realm", "境界"], ["stones", "灵石"], ["play", "修行时长"], ["rev", "版本"],
+		["realm", "境界"], ["stones", "灵石"], ["tower", "镇魔塔"],
+		["play", "修行时长"], ["rev", "版本"], ["time", "保存时间"],
 	]
-	if with_time:
-		rows.append(["time", "云端保存"])
 	var values := {}
 	for entry in rows:
 		var key := String(entry[0])
@@ -143,26 +146,85 @@ func _apply_gold_button(button: Button) -> void:
 	button.add_theme_color_override("font_pressed_color", ThemeBuilder.COLOR_CARD)
 
 
+func _is_cloud_higher(local_summary: Dictionary, cloud_summary: Dictionary) -> bool:
+	var reason := String(cloud_summary.get("conflict_reason", ""))
+	if reason == "cloud_realm_higher" or reason == "cloud_time_longer" \
+			or reason == "local_new_weak" or reason == "local_rev_zero":
+		return true
+	if int(cloud_summary.get("realm_order", 0)) > int(local_summary.get("realm_order", 0)):
+		return true
+	if int(cloud_summary.get("play_seconds", 0)) > int(local_summary.get("play_seconds", 0)) + 300:
+		return true
+	return int(local_summary.get("save_rev", 0)) == 0 \
+		and int(cloud_summary.get("save_rev", 0)) > 0
+
+
+func _conflict_desc(cloud_summary: Dictionary) -> String:
+	var reason := String(cloud_summary.get("conflict_reason", ""))
+	if reason == "owner_mismatch":
+		return "本机存档归属与当前仙籍不一致，已锁定自动上传。请确认要保留的存档。"
+	if reason == "cloud_realm_higher":
+		return "云端境界高于本机，已锁定自动上传，避免低进度覆盖云端。请确认要保留的存档。"
+	if reason == "cloud_time_longer":
+		return "云端累计修行时长明显多于本机，已锁定自动上传。请确认要保留的存档。"
+	if reason == "local_new_weak":
+		return "本机尚是新建弱档，而云端已有实质进度，已阻止静默覆盖。请确认要保留的存档。"
+	if reason == "local_rev_zero":
+		return "本机尚未建立云端版本基线，而云端已有存档，已阻止静默覆盖。请确认要保留的存档。"
+	if reason == "cloud_revision_newer":
+		return "云端存档版本较新，已暂停自动上传。请确认要保留的存档。"
+	return "检测到云端存档与本机修行进度不一致，已暂停自动上传。请选择要保留的存档："
+
+
+func _apply_choice_styles() -> void:
+	if _confirm_only:
+		ThemeBuilder.apply_primary_button(_read_button)
+		_apply_gold_button(_keep_button)
+	elif _cloud_higher:
+		ThemeBuilder.apply_primary_button(_read_button)
+		ThemeBuilder.apply_secondary_button(_keep_button, true)
+	else:
+		_apply_gold_button(_read_button)
+		ThemeBuilder.apply_primary_button(_keep_button)
+
+
+func _read_button_text() -> String:
+	if _confirm_only:
+		return "读取云端覆盖本机"
+	return "拉取云端玉简（推荐）" if _cloud_higher else "拉取云端玉简"
+
+
+func _keep_button_text() -> String:
+	if _confirm_only:
+		return "暂不覆盖"
+	return "覆盖云端（本机）" if _cloud_higher else "以本机覆盖云端"
+
+
+func _format_tower(floor: int) -> String:
+	return "未登塔" if floor <= 0 else "第 %d 层" % floor
+
+
 func show_conflict(local_summary: Dictionary, cloud_summary: Dictionary,
 		confirm_only: bool = false) -> void:
 	_mode = "conflict"
 	_confirm_only = confirm_only
 	_busy = false
+	_awaiting_overwrite_confirm = false
+	_cloud_higher = _is_cloud_higher(local_summary, cloud_summary)
 	var width := minf(410.0, get_viewport_rect().size.x - 40.0)
 	_card.custom_minimum_size = Vector2(maxf(300.0, width), 0)
 	_title_label.text = "玉简云篆冲突"
 	_cloud_block.visible = true
-	_fill_block(_local_values, local_summary, false)
-	_fill_block(_cloud_values, cloud_summary, true)
+	_fill_block(_local_values, local_summary)
+	_fill_block(_cloud_values, cloud_summary)
 	_hint_label.text = ""
-	_desc_label.text = "确认以云端玉简覆盖当前本地修行进度？" if confirm_only \
-		else "检测到云端玉简与当前本地修行进度不一致，请选择要保留的存档："
+	_desc_label.text = "确认以云端玉简覆盖当前本机修行进度？" if confirm_only \
+		else _conflict_desc(cloud_summary)
 	_buttons.columns = 2
-	_read_button.text = "读取云端覆盖本地"
-	_keep_button.text = "暂不覆盖" if confirm_only else "以本地覆盖云端"
-	ThemeBuilder.apply_primary_button(_read_button)
-	_apply_gold_button(_keep_button)
-	_read_button.tooltip_text = "读取云端覆盖本地"
+	_read_button.text = _read_button_text()
+	_keep_button.text = _keep_button_text()
+	_apply_choice_styles()
+	_read_button.tooltip_text = _read_button.text
 	_keep_button.tooltip_text = _keep_button.text
 	_read_button.disabled = false
 	_keep_button.disabled = false
@@ -175,11 +237,13 @@ func show_new_account(local_summary: Dictionary) -> void:
 	_mode = "new_account"
 	_confirm_only = false
 	_busy = false
+	_cloud_higher = false
+	_awaiting_overwrite_confirm = false
 	var width := minf(410.0, get_viewport_rect().size.x - 40.0)
 	_card.custom_minimum_size = Vector2(maxf(300.0, width), 0)
 	_title_label.text = "新仙籍启程确认"
 	_cloud_block.visible = false
-	_fill_block(_local_values, local_summary, false)
+	_fill_block(_local_values, local_summary)
 	_hint_label.text = ""
 	_desc_label.text = "当前设备存有其他道号或闭关独修的本地进度，而本账号云端尚无档案。请选择如何处置："
 	_buttons.columns = 1
@@ -195,15 +259,16 @@ func show_new_account(local_summary: Dictionary) -> void:
 	move_to_front()
 
 
-func _fill_block(values: Dictionary, summary: Dictionary, with_time: bool) -> void:
+func _fill_block(values: Dictionary, summary: Dictionary) -> void:
 	(values["realm"] as Label).text = String(summary.get("realm_name", "未知"))
 	(values["stones"] as Label).text = String(summary.get("spirit_stones", "0"))
+	(values["tower"] as Label).text = _format_tower(
+		int(summary.get("tower_floor", 0)))
 	(values["play"] as Label).text = _format_duration(
 		int(summary.get("play_seconds", 0)))
 	(values["rev"] as Label).text = _format_rev(int(summary.get("save_rev", 0)))
-	if with_time:
-		(values["time"] as Label).text = _format_time(
-			int(summary.get("updated_at", 0)))
+	(values["time"] as Label).text = _format_time(
+		int(summary.get("saved_at", summary.get("updated_at", 0))))
 
 
 func _format_duration(seconds: int) -> String:
@@ -217,10 +282,10 @@ func _format_duration(seconds: int) -> String:
 
 func _format_time(unix_time: int) -> String:
 	if unix_time <= 0:
-		return "尚未同步"
-	var dt := Time.get_datetime_dict_from_unix_time(unix_time)
-	return "%04d-%02d-%02d %02d:%02d" % [int(dt["year"]), int(dt["month"]),
-		int(dt["day"]), int(dt["hour"]), int(dt["minute"])]
+		return "尚未记录"
+	var text_value: String = String(
+		PatchNotesBridgeScript.format_local_unix(unix_time, true))
+	return text_value if text_value != "" else "尚未记录"
 
 
 func _format_rev(rev: int) -> String:
@@ -266,6 +331,11 @@ func _on_keep_local_pressed() -> void:
 		visible = false
 		closed.emit()
 		return
+	if _mode == "conflict" and not _awaiting_overwrite_confirm:
+		_awaiting_overwrite_confirm = true
+		_keep_button.text = "再次点击确认覆盖"
+		_hint_label.text = "覆盖后云端旧档会进入历史快照。请再次点击确认以本机存档覆盖云端。"
+		return
 	_set_busy(true, "", "上传中...")
 	var result := {}
 	if _mode == "new_account":
@@ -276,12 +346,14 @@ func _on_keep_local_pressed() -> void:
 		return
 	if bool(result.get("ok", false)):
 		CloudSaveManager.clear_conflict()
+		_awaiting_overwrite_confirm = false
 		visible = false
 		_set_busy(false)
-		EventBus.toast.emit("已将本地进度覆写至云端" if _mode == "conflict"
-			else "已将本地进度继承为新账号首版")
+		EventBus.toast.emit("已将本机进度覆写至云端" if _mode == "conflict"
+			else "已将本机进度继承为新账号首版")
 		closed.emit()
 		return
+	_awaiting_overwrite_confirm = false
 	_set_busy(false)
 	_hint_label.text = String(result.get("message", "覆写云端玉简失败"))
 
@@ -299,5 +371,6 @@ func _set_busy(value: bool, read_text: String = "", keep_text: String = "") -> v
 			_read_button.text = "重头修行（新建空白档）"
 			_keep_button.text = "继承本地进度并上云"
 		else:
-			_read_button.text = "读取云端覆盖本地"
-			_keep_button.text = "暂不覆盖" if _confirm_only else "以本地覆盖云端"
+			_read_button.text = _read_button_text()
+			_keep_button.text = _keep_button_text()
+			_apply_choice_styles()

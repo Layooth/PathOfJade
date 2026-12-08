@@ -35,13 +35,16 @@ func openDB(path string) (*sql.DB, error) {
 
 	if _, err := db.Exec(`
 CREATE TABLE IF NOT EXISTS users (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    device_id     TEXT UNIQUE,
-    username      TEXT UNIQUE,
-    password_hash TEXT NOT NULL DEFAULT '',
-    is_guest      INTEGER NOT NULL DEFAULT 1,
-    created_at    INTEGER NOT NULL,
-    last_seen_at  INTEGER NOT NULL DEFAULT 0
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id          TEXT UNIQUE,
+    username           TEXT UNIQUE,
+    password_hash      TEXT NOT NULL DEFAULT '',
+    is_guest           INTEGER NOT NULL DEFAULT 1,
+    created_at         INTEGER NOT NULL,
+    last_seen_at       INTEGER NOT NULL DEFAULT 0,
+    leaderboard_banned INTEGER NOT NULL DEFAULT 0,
+    suspicious_reason  TEXT NOT NULL DEFAULT '',
+    suspicious_at      TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS cloud_saves (
     user_id       INTEGER PRIMARY KEY,
@@ -53,12 +56,28 @@ CREATE TABLE IF NOT EXISTS cloud_saves (
     updated_at    INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS cloud_save_history (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id        INTEGER NOT NULL,
+    save_rev       INTEGER NOT NULL DEFAULT 0,
+    realm_name     TEXT NOT NULL DEFAULT '',
+    realm_order    INTEGER NOT NULL DEFAULT 0,
+    cultivation_xp INTEGER NOT NULL DEFAULT 0,
+    tower_floor    INTEGER NOT NULL DEFAULT 0,
+    spirit_stones  TEXT NOT NULL DEFAULT '',
+    play_seconds   INTEGER NOT NULL DEFAULT 0,
+    payload        BLOB,
+    saved_at       INTEGER NOT NULL DEFAULT 0,
+    backup_reason  TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS mails (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     target_uid    INTEGER NOT NULL DEFAULT 0,
     title         TEXT NOT NULL,
     body          TEXT NOT NULL DEFAULT '',
     spirit_stones INTEGER NOT NULL DEFAULT 0,
+    alliance_points INTEGER NOT NULL DEFAULT 0,
     items_json    TEXT NOT NULL DEFAULT '[]',
     created_at    INTEGER NOT NULL,
     expires_at    INTEGER NOT NULL DEFAULT 0
@@ -69,8 +88,30 @@ CREATE TABLE IF NOT EXISTS mail_claims (
     claimed_at INTEGER NOT NULL,
     PRIMARY KEY (mail_id, uid)
 );
+CREATE TABLE IF NOT EXISTS mail_deletes (
+    mail_id    INTEGER NOT NULL,
+    uid        INTEGER NOT NULL,
+    deleted_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (mail_id, uid)
+);
+CREATE TABLE IF NOT EXISTS feedbacks (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    uid          INTEGER NOT NULL DEFAULT 0,
+    username     TEXT NOT NULL DEFAULT '',
+    category     TEXT NOT NULL DEFAULT 'other',
+    content      TEXT NOT NULL DEFAULT '',
+    app_version  TEXT NOT NULL DEFAULT '',
+    patch_rev    INTEGER NOT NULL DEFAULT 0,
+    platform     TEXT NOT NULL DEFAULT '',
+    realm_name   TEXT NOT NULL DEFAULT '',
+    status       TEXT NOT NULL DEFAULT 'open',
+    created_at   TEXT NOT NULL DEFAULT ''
+);
 CREATE INDEX IF NOT EXISTS idx_users_device ON users(device_id);
+CREATE INDEX IF NOT EXISTS idx_cloud_save_history_user ON cloud_save_history(user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_mails_target ON mails(target_uid, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_feedbacks_status ON feedbacks(status);
+CREATE INDEX IF NOT EXISTS idx_feedbacks_created ON feedbacks(created_at DESC);
 `); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("建表: %w", err)
@@ -92,6 +133,15 @@ func migrateDB(db *sql.DB) error {
 		return err
 	}
 	for _, col := range []struct{ name, ddl string }{
+		{"leaderboard_banned", "ALTER TABLE users ADD COLUMN leaderboard_banned INTEGER NOT NULL DEFAULT 0"},
+		{"suspicious_reason", "ALTER TABLE users ADD COLUMN suspicious_reason TEXT NOT NULL DEFAULT ''"},
+		{"suspicious_at", "ALTER TABLE users ADD COLUMN suspicious_at TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := ensureColumn(db, "users", col.name, col.ddl); err != nil {
+			return err
+		}
+	}
+	for _, col := range []struct{ name, ddl string }{
 		{"realm_order", "ALTER TABLE cloud_saves ADD COLUMN realm_order INTEGER NOT NULL DEFAULT 0"},
 		{"cultivation_xp", "ALTER TABLE cloud_saves ADD COLUMN cultivation_xp REAL NOT NULL DEFAULT 0"},
 		{"tower_floor", "ALTER TABLE cloud_saves ADD COLUMN tower_floor INTEGER NOT NULL DEFAULT 0"},
@@ -100,10 +150,15 @@ func migrateDB(db *sql.DB) error {
 			return err
 		}
 	}
+	if err := ensureColumn(db, "mails", "alliance_points",
+		"ALTER TABLE mails ADD COLUMN alliance_points INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
 	for _, idx := range []string{
 		"CREATE INDEX IF NOT EXISTS idx_saves_rank_realm ON cloud_saves(realm_order DESC, cultivation_xp DESC, updated_at ASC)",
 		"CREATE INDEX IF NOT EXISTS idx_saves_rank_tower ON cloud_saves(tower_floor DESC, realm_order DESC, updated_at ASC)",
 		"CREATE INDEX IF NOT EXISTS idx_saves_rank_stones ON cloud_saves(spirit_stones DESC, realm_order DESC, updated_at ASC)",
+		"CREATE INDEX IF NOT EXISTS idx_cloud_save_history_user ON cloud_save_history(user_id, id DESC)",
 	} {
 		if _, err := db.Exec(idx); err != nil {
 			return err

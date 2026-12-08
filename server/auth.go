@@ -36,11 +36,12 @@ type Claims struct {
 }
 
 type userPayload struct {
-	UID       int64  `json:"uid"`
-	Username  string `json:"username"`
-	IsGuest   bool   `json:"is_guest"`
-	CreatedAt int64  `json:"created_at,omitempty"`
-	Token     string `json:"token,omitempty"`
+	UID        int64  `json:"uid"`
+	Username   string `json:"username"`
+	IsGuest    bool   `json:"is_guest"`
+	CreatedAt  int64  `json:"created_at,omitempty"`
+	Token      string `json:"token,omitempty"`
+	ServerTime int64  `json:"server_time"`
 }
 
 // ---------------------------------------------------------------- 游客 / 绑定 / 登录
@@ -111,11 +112,12 @@ func (a *App) respondUser(w http.ResponseWriter, uid int64, username string, isG
 		return
 	}
 	writeOK(w, userPayload{
-		UID:       uid,
-		Username:  username,
-		IsGuest:   isGuest,
-		CreatedAt: createdAt,
-		Token:     token,
+		UID:        uid,
+		Username:   username,
+		IsGuest:    isGuest,
+		CreatedAt:  createdAt,
+		Token:      token,
+		ServerTime: time.Now().Unix(),
 	})
 }
 

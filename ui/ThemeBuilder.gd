@@ -6,9 +6,39 @@ const HP_GHOST_COLOR: Color = Color("#E69F8A")
 ## 程序化「宣纸墨韵」浅色古籍主题与 StyleBoxFlat 工厂（移动端竖屏优先）。
 ## 以面代线：宣纸底 → 象牙白卡片 → 暖石凹陷，用明度差分层，不再满屏细边框。
 
-## 客户端展示版本唯一来源：位于 .pck 可覆盖脚本中，热更即生效，无需重装 APK。
-## 发版时只改这里；project.godot 仅用于保持未来新底包一致。
-const APP_DISPLAY_VERSION: String = "1.0.1"
+## 热更可覆盖的展示版本常量；导出新 APK 时必须与 project.godot 同步改为同一版本。
+const APP_DISPLAY_VERSION: String = "1.0.4"
+
+## 版本展示防呆：热更常量与真实底包取语义化较高者，避免旧 .pck 把新底包版本号盖回旧值。
+static func get_display_version() -> String:
+	var package_version := str(ProjectSettings.get_setting(
+		"application/config/version", APP_DISPLAY_VERSION)).strip_edges()
+	if package_version.begins_with("v") or package_version.begins_with("V"):
+		package_version = package_version.substr(1)
+	return package_version if compare_versions(package_version, APP_DISPLAY_VERSION) > 0 \
+		else APP_DISPLAY_VERSION
+
+
+static func compare_versions(left_value: String, right_value: String) -> int:
+	var left := _clean_version(left_value)
+	var right := _clean_version(right_value)
+	var a := left.split(".")
+	var b := right.split(".")
+	for i in range(maxi(a.size(), b.size())):
+		var av := int(a[i]) if i < a.size() and String(a[i]).is_valid_int() else 0
+		var bv := int(b[i]) if i < b.size() and String(b[i]).is_valid_int() else 0
+		if av < bv:
+			return -1
+		if av > bv:
+			return 1
+	return 0
+
+
+static func _clean_version(value: String) -> String:
+	var text := value.strip_edges()
+	if text.begins_with("v") or text.begins_with("V"):
+		text = text.substr(1)
+	return text
 
 # ---------------------------------------------------------------- 宣纸色板
 ## 底层宣纸 / 顶栏底栏 / 前景卡片 / 凹陷容器
@@ -51,6 +81,9 @@ const COLOR_TEXT_PRIMARY: Color = Color("#38312A")     # 浓墨：核心产出�
 const COLOR_TEXT_JADE: Color = Color("#276953")        # 黛玉青：正向增益、运转激活、成熟/可领取
 const COLOR_TEXT_GOLD: Color = Color("#9A6822")        # 鎏金琥珀：悟道点、极品品质、淬炼可用
 const COLOR_TEXT_DANGER: Color = Color("#B34233")      # 朱砂红：仅材料不足、低血/低道心等警示
+## 敌我识别专用：妖兽名统一沉稳朱砂，头目略深；与己方墨黑/翠玉明确区分。
+const COLOR_ENEMY_NAME: Color = Color("#A63D32")
+const COLOR_ENEMY_BOSS_NAME: Color = Color("#8E3028")
 ## 第三层 · 辅助说明
 const COLOR_TEXT_SECONDARY: Color = Color("#7A7165")   # 浅砚暖灰：括号库存、进度分母、标签前缀
 const COLOR_TEXT_MUTED: Color = Color("#9E9487")       # 淡烟灰：未解锁条件、未开垦等弱占位
@@ -301,6 +334,19 @@ static func build_theme() -> Theme:
 	theme.set_stylebox("panel", "Panel", card_style)
 	theme.set_stylebox("panel", "PopupPanel", panel_box(COLOR_CARD, COLOR_BORDER, 10, 1, 14))
 	theme.set_stylebox("panel", "ScrollContainer", flat_box(Color(0, 0, 0, 0), 0, 0, 0))
+	theme.set_constant("h_scrollbar_width", "ScrollContainer", 0)
+	theme.set_constant("v_scrollbar_width", "ScrollContainer", 0)
+
+	# ---- ScrollBar 全局隐形：样式零边距、零厚度，滚动容器不预留轨道宽度。
+	# 只隐藏视觉与占位，不禁用滚动模式：触摸拖拽 / 鼠标滚轮 / 模拟触摸全部保留。
+	var empty_bar := StyleBoxEmpty.new()
+	for bar_class in ["VScrollBar", "HScrollBar"]:
+		for style_name in ["scroll", "scroll_focus", "grabber",
+				"grabber_highlight", "grabber_pressed"]:
+			theme.set_stylebox(style_name, bar_class, empty_bar)
+		theme.set_constant("minimum_grab_thickness", bar_class, 0)
+		for icon_name in ["increment", "decrement", "increment_icon", "decrement_icon"]:
+			theme.set_icon(icon_name, bar_class, blank_icon())
 
 	# ---- Button（默认次按钮：暖石实底、无边框）
 	var transparent := Color(0, 0, 0, 0)
@@ -373,7 +419,8 @@ static func apply_font_size(node: Control, base_size: int,
 		theme_item: String = "font_size") -> Control:
 	if node == null:
 		return node
-	if not (node is Label or node is Button or node is RichTextLabel):
+	if not (node is Label or node is Button or node is RichTextLabel \
+			or node is LineEdit or node is TextEdit):
 		return node
 	base_size = maxi(base_size, FONT_CAPTION)
 	node.set_meta("_font_base_" + theme_item, base_size)
@@ -1118,7 +1165,14 @@ static func scroll_container() -> ScrollContainer:
 	# follow_focus=false 防止焦点跳转打断拖拽
 	scroll.scroll_deadzone = 16
 	scroll.follow_focus = false
-	style_scrollbar(scroll.get_v_scroll_bar())
+	# 双轴滚动条厚度归零；全局主题只负责隐形样式，这里确保布局不预留 1px。
+	scroll.get_v_scroll_bar().custom_minimum_size = Vector2.ZERO
+	scroll.get_h_scroll_bar().custom_minimum_size = Vector2.ZERO
+	# 引擎仍可能为 AUTO 模式保留 1px 隐形轨道；显式隐藏视觉节点但保留滚动模式。
+	scroll.get_v_scroll_bar().visible = false
+	scroll.get_h_scroll_bar().visible = false
+	scroll.get_v_scroll_bar().modulate.a = 0.0
+	scroll.get_h_scroll_bar().modulate.a = 0.0
 	return scroll
 
 
@@ -1331,11 +1385,22 @@ static func apply_technique_grade_style(ctrl: Control, tech_id: String) -> bool:
 static func apply_enemy_grade_style(ctrl: Control, enemy_id: String) -> bool:
 	if ctrl == null:
 		return false
-	var grade: Dictionary = DataRegistry.get_enemy_grade(enemy_id)
+	var grade: Dictionary = DataRegistry.get_enemy_grade(enemy_id) \
+		if DataRegistry != null and DataRegistry.has_method("get_enemy_grade") else {}
 	if grade.is_empty():
 		return false
 	apply_material_grade_style(ctrl, int(grade["tier"]))
 	return true
+
+
+## 敌我识别：妖兽名不再跟品阶变色，统一沉稳朱砂；头目略深更醒目。
+static func apply_enemy_name_style(ctrl: Control, is_boss: bool = false) -> void:
+	if ctrl == null:
+		return
+	var ink := COLOR_ENEMY_BOSS_NAME if is_boss else COLOR_ENEMY_NAME
+	ctrl.add_theme_color_override("font_color", ink)
+	ctrl.add_theme_color_override("font_hover_color", ink)
+	ctrl.add_theme_color_override("font_pressed_color", ink)
 
 
 static func format_enemy_grade_bbcode(enemy_id: String, text_value: String = "") -> String:
@@ -1443,31 +1508,6 @@ static func blank_icon() -> ImageTexture:
 		image.fill(Color(0, 0, 0, 0))
 		_blank_icon = ImageTexture.create_from_image(image)
 	return _blank_icon
-
-
-## 超细移动端滚动条：3px、透明轨道、低透明度玉灰滑块、无箭头。
-## 参数用基类 ScrollBar：竖滑（VScrollBar）与横滑（HScrollBar）共用同一套皮肤。
-static func style_scrollbar(bar: ScrollBar) -> void:
-	if bar == null:
-		return
-	bar.custom_minimum_size = Vector2(0, 3) if bar is HScrollBar else Vector2(3, 0)
-	var track := panel_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, 0, 0)
-	track.content_margin_left = 0
-	track.content_margin_right = 0
-	track.content_margin_top = 0
-	track.content_margin_bottom = 0
-	bar.add_theme_stylebox_override("scroll", track)
-	bar.add_theme_stylebox_override("scroll_focus", track)
-	bar.add_theme_stylebox_override("grabber",
-		panel_box(Color(COLOR_BORDER, 0.85), Color(0, 0, 0, 0), 2, 0, 0))
-	bar.add_theme_stylebox_override("grabber_highlight",
-		panel_box(Color(COLOR_JADE, 0.55), Color(0, 0, 0, 0), 2, 0, 0))
-	bar.add_theme_stylebox_override("grabber_pressed",
-		panel_box(Color(COLOR_JADE, 0.75), Color(0, 0, 0, 0), 2, 0, 0))
-	var blank := blank_icon()
-	for icon_name in ["increment", "decrement", "increment_icon", "decrement_icon"]:
-		bar.add_theme_icon_override(icon_name, blank)
-	bar.add_theme_constant_override("minimum_grab_thickness", 12)
 
 
 # ---------------------------------------------------------------- 三才槽位按钮

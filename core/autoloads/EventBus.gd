@@ -89,6 +89,8 @@ signal resume_settled(seconds: float)
 signal offline_report_ready(report: Dictionary)
 signal game_loaded
 signal game_saved(path: String)
+## 静默检测到更高天道卷：仅驱动设置页徽标与导航红点，不打断挂机
+signal patch_update_available(has_update: bool)
 signal toast(message: String)
 
 

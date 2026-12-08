@@ -1981,11 +1981,35 @@ func get_quality_count(item_id: String, quality: int) -> int:
 	return get_item_count(item_id)
 
 
-## 出售品质变体（精良 ×2 价 / 极品 ×3 价）
+## 当前品质是否正穿在身上：id 与 quality 必须同时匹配。
+func is_equipment_equipped(item_id: String, quality: int = -1) -> bool:
+	var item := DataRegistry.get_item(item_id)
+	if item == null or not item.is_equipment():
+		return false
+	var worn := get_equipped(item.equip_slot)
+	if String(worn.get("id", "")) != item_id:
+		return false
+	return quality < 0 or int(worn.get("quality", 0)) == quality
+
+
+## 含已穿戴那 1 件的持有总数：库房堆叠 + 身上。
+func get_owned_equipment_count(item_id: String, quality: int) -> int:
+	var item := DataRegistry.get_item(item_id)
+	if item == null or not item.is_equipment():
+		return get_quality_count(item_id, quality)
+	var total := get_quality_count(item_id, quality)
+	if is_equipment_equipped(item_id, quality):
+		total += 1
+	return total
+
+
+## 出售品质变体（凡品走普通库存；精良 ×2 价 / 极品 ×3 价）
 func sell_quality_item(item_id: String, amount: int, quality: int) -> int:
 	var item := DataRegistry.get_item(item_id)
-	if item == null or quality <= 0:
+	if item == null:
 		return 0
+	if quality <= 0:
+		return sell_item(item_id, amount)
 	var have := get_quality_count(item_id, quality)
 	var count := mini(amount, have)
 	if count <= 0:
@@ -2001,7 +2025,7 @@ func sell_quality_item(item_id: String, amount: int, quality: int) -> int:
 	return gained
 
 
-## 批量落账期间临时静音 inventory_changed（如灵田一键催熟连扣草药），
+## 批量落账期间临时静音 inventory_changed（如灵田一键施肥连扣草药），
 ## 避免逐次触发全卡重建造成卡顿；结束时由调用方补发一次信号
 var change_signals_muted := false
 ## 批处理静默事务：begin_batch 后单项变更只改内存并记脏，
@@ -2125,7 +2149,7 @@ func smelt_obsolete_equipment(targets: Array, mode: String) -> Dictionary:
 		total_stones += stones
 		for item_key in materials.keys():
 			total_materials[item_key] = int(total_materials.get(item_key, 0)) \
-				+ int(materials[item_key])
+				+ int(materials[item_key]) * real_count
 	if smelted > 0:
 		vibrate_medium()
 	end_batch()

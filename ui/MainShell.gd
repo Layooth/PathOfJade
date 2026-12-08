@@ -44,6 +44,11 @@ const SIDEBAR_WIDTH_WIDE: float = 256.0
 const STATUS_WIDTH: float = 260.0
 const BG_ALPHA: float = 0.72
 const BG_FADE_TIME: float = 0.35
+## 极低频静默查新卷：仅 15 分钟一次轻 JSON，不在挂机途中弹窗
+const SILENT_UPDATE_CHECK_SEC: float = 900.0
+const BootSceneScript: Script = preload("res://ui/BootScene.gd")
+const PatchNotesBridgeScript: Script = preload("res://ui/components/PatchNotesBridge.gd")
+const ApkUpdateBridgeScript: Script = preload("res://ui/components/ApkUpdateBridge.gd")
 const BG_PATHS: Dictionary = {
 	"peaceful": "res://assets/images/bg/bg_peaceful.png",
 	"combat": "res://assets/images/bg/bg_combat.png",
@@ -229,7 +234,12 @@ var _menu_attention_dot: PanelContainer
 var _farm_nav_dot: PanelContainer
 var _character_nav_dot: PanelContainer
 var _realm_break_dot: PanelContainer
+var _settings_nav_dot: PanelContainer
 var _attention_signature: String = ""
+var _silent_update_accum: float = 0.0
+var _silent_update_busy: bool = false
+var _apk_update_busy: bool = false
+var _patch_update_available: bool = false
 var _drawer_close_button: Button
 var _side_line_left: ColorRect
 var _side_line_right: ColorRect
@@ -381,6 +391,7 @@ func _ready() -> void:
 	_connect_optional_signal(EventBus, "bounty_changed", _on_drawer_attention_changed)
 	_connect_optional_signal(EventBus, "technique_changed", _request_drawer_refresh)
 	_connect_optional_signal(EventBus, "farm_changed", _on_farm_state_changed)
+	_connect_optional_signal(EventBus, "patch_update_available", _on_patch_update_available)
 	_connect_optional_signal(EventBus, "combat_enemy_defeated", _on_enemy_defeated_attention)
 	_connect_window_resize()
 	set_process(true)
@@ -398,6 +409,10 @@ func _ready() -> void:
 	_preheat_common_icons()
 	# 热更后首次进入仙府：等启动遮罩与离线结算收尾后，再展示未读「玉简更新志」
 	_maybe_show_patch_notes()
+	# 启动阶段记录的整包新版本在此弹出，避免 BootScene 还没有 BottomSheet 实例。
+	call_deferred("_maybe_show_pending_apk_update")
+	# 进入主界面 0 秒首检：老 APK 仅打 .pck 也能立即发现服务端新整包。
+	call_deferred("_check_apk_update_async")
 	_on_mail_unread_changed(_cloud_unread_count())
 	if not had_save:
 		_show_toast("初入道途：先在「采药寻灵」开始运转一门功法")
@@ -472,20 +487,26 @@ func _maybe_show_patch_notes() -> void:
 	while guard < 600 and _modal != null and is_instance_valid(_modal) and _modal.visible:
 		await get_tree().process_frame
 		guard += 1
-	var current := CloudSaveManager.get_current_patch_rev()
-	if current <= 0:
+	# 强制整包更新优先级高于更新志；玩家升级底包前不展示次要浮层。
+	if ApkUpdateBridgeScript.is_force_required():
 		return
+	var current: int = BootSceneScript.local_installed_rev()
+	if current <= BootSceneScript.BASE_PATCH_REV:
+		return
+	if PatchNotesBridgeScript.need_refresh(current):
+		await PatchNotesBridgeScript.refresh_from_server()
 	var unseen := CloudSaveManager.get_unseen_patch_notes(current)
 	if unseen.is_empty():
 		return
-	var base_version := ThemeBuilder.APP_DISPLAY_VERSION
+	var base_version := ThemeBuilder.get_display_version()
+	var patch_label: String = BootSceneScript.patch_rev_label(current)
 	var rows: Array = []
 	var head := ThemeBuilder.vbox(4)
-	var head_chip := ThemeBuilder.chip("天道第 %d 卷" % current, ThemeBuilder.COLOR_JADE)
+	var head_chip := ThemeBuilder.chip(patch_label, ThemeBuilder.COLOR_JADE)
 	ThemeBuilder.apply_font_size(head_chip, ThemeBuilder.FONT_CAPTION)
 	head.add_child(head_chip)
 	var head_text := ThemeBuilder.wrap_label(
-		"当前版本 v%s · 天道第 %d 卷" % [base_version, current],
+		"当前版本 v%s · %s" % [base_version, patch_label],
 		ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_TEXT_SECONDARY)
 	ThemeBuilder.apply_font_size(head_text, ThemeBuilder.FONT_CAPTION)
 	head.add_child(head_text)
@@ -497,13 +518,17 @@ func _maybe_show_patch_notes() -> void:
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var col := ThemeBuilder.vbox(4)
 		card.add_child(col)
+		var stamp_text: String = PatchNotesBridgeScript.format_local_server_time(
+			str(note.get("created_at", "")), true)
+		if stamp_text == "":
+			stamp_text = "未记时辰"
 		var note_title := ThemeBuilder.label(
-			"天道第 %d 卷 · %s" % [int(note.get("rev", 0)),
-				CloudSaveManager.format_patch_date(String(note.get("created_at", "")))],
+			"天道第 %d 卷 · %s" % [int(note.get("rev", 0)), stamp_text],
 			ThemeBuilder.FONT_BODY_SUB, ThemeBuilder.COLOR_TEXT_TITLE_GOLD)
 		ThemeBuilder.apply_font_size(note_title, ThemeBuilder.FONT_BODY_SUB)
 		col.add_child(note_title)
-		var body := ThemeBuilder.wrap_label(String(note.get("notes", "")),
+		var note_text: String = PatchNotesBridgeScript.note_text(note)
+		var body := ThemeBuilder.wrap_label(note_text,
 			ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_TEXT)
 		ThemeBuilder.apply_font_size(body, ThemeBuilder.FONT_CAPTION)
 		col.add_child(body)
@@ -802,6 +827,11 @@ func _process(_delta: float) -> void:
 	if _resize_dirty and Time.get_ticks_msec() - _resize_last_ms >= RESIZE_DEBOUNCE_MS:
 		_resize_dirty = false
 		_apply_safe_area()
+	if not OS.has_feature("editor"):
+		_silent_update_accum += _delta
+		if _silent_update_accum >= SILENT_UPDATE_CHECK_SEC:
+			_silent_update_accum = 0.0
+			_silent_check_update()
 
 
 ## 竖屏逻辑宽度固定 450，高度按窗口宽高比推导：物理显示比原 540 基准放大约 20%；
@@ -1273,6 +1303,18 @@ func _build_bottom_nav() -> PanelContainer:
 			_character_nav_dot.scale = Vector2.ONE / maxf(icon.scale.x, 0.01)
 			_character_nav_dot.visible = false
 			icon.add_child(_character_nav_dot)
+		elif key == "settings":
+			# 新卷待更新：设置图标右上角朱砂点，不改变底栏布局宽度
+			_settings_nav_dot = ThemeBuilder.color_dot(ThemeBuilder.COLOR_TEXT_DANGER, 8.0)
+			_settings_nav_dot.name = "SettingsUpdateDot"
+			_settings_nav_dot.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+			_settings_nav_dot.offset_left = -8
+			_settings_nav_dot.offset_right = 0
+			_settings_nav_dot.offset_top = -2
+			_settings_nav_dot.offset_bottom = 6
+			_settings_nav_dot.scale = Vector2.ONE / maxf(icon.scale.x, 0.01)
+			_settings_nav_dot.visible = false
+			icon.add_child(_settings_nav_dot)
 
 		# 圆点组：同一百艺多槽并排多枚槽位色圆点（HBox 容器，refresh 时重建子点）
 		var dot := HBoxContainer.new()
@@ -1998,8 +2040,9 @@ func _refresh_drawer() -> void:
 				if _bounty_can_submit(bounty_value as Dictionary):
 					ready_count += 1
 		var bounty_right: Label = bounty_deco["right"]
-		bounty_right.text = "贡献 %s" % GameFormulas.format_num(float(GameState.alliance_points)) \
-			if ready_count == 0 else "×%d" % ready_count
+		# 侧栏必须与悬赏面板同口径：永远显示仙盟贡献总数，可交付数只进 tooltip 与绿点。
+		bounty_right.text = "贡献 %s" % GameFormulas.format_num(float(GameState.alliance_points))
+		bounty_right.tooltip_text = "可交付悬赏 %d 个" % ready_count if ready_count > 0 else ""
 		bounty_right.add_theme_color_override("font_color",
 			ThemeBuilder.COLOR_JADE if ready_count > 0 else ThemeBuilder.COLOR_TEXT_DIM)
 		var bounty_dot: Container = bounty_deco["dot"]
@@ -2135,12 +2178,15 @@ func _refresh_attention() -> void:
 	var bounty_ready := _bounty_ready_count() > 0
 	var tower_ready := _tower_salary_ready()
 	var trib_ready := _can_tribulate()
-	var signature := "%d|%s|%s|%s" % [unread, bounty_ready, tower_ready, trib_ready]
+	var signature := "%d|%s|%s|%s|%s" % [
+		unread, bounty_ready, tower_ready, trib_ready, str(_patch_update_available)]
 	if signature == _attention_signature:
 		return
 	_attention_signature = signature
 	if _realm_break_dot != null:
 		_realm_break_dot.visible = trib_ready
+	if _settings_nav_dot != null:
+		_settings_nav_dot.visible = _patch_update_available
 	var trib_deco: Dictionary = _drawer_entries.get("tribulation", {})
 	if not trib_deco.is_empty():
 		var trib_right: Label = trib_deco["right"]
@@ -2152,7 +2198,8 @@ func _refresh_attention() -> void:
 	if _menu_mail_badge != null:
 		_menu_mail_badge.visible = unread > 0
 	# 有未读数时保留朱砂数字印；其余待办用 8×8 聚合点，二者不叠压
-	_menu_attention_dot.visible = unread <= 0 and (bounty_ready or tower_ready or trib_ready)
+	_menu_attention_dot.visible = unread <= 0 and (bounty_ready or tower_ready \
+		or trib_ready or _patch_update_available)
 	# stats_changed 可能先于抽屉刷新到达（如刚通第 1 层 / 刚领俸禄），这里同步两点
 	if _is_feature_unlocked("bounty"):
 		var bounty_deco: Dictionary = _drawer_entries.get("bounty", {})
@@ -2357,7 +2404,7 @@ func _quick_switch_status(key: String) -> String:
 		"codex":
 			return "%d%%" % int(round(GameState.get_codex_percent() * 100.0))
 		"settings":
-			return "自动存盘"
+			return "有新卷" if _patch_update_available else "自动存盘"
 		_:
 			var cap := GameState.get_skill_level_cap()
 			return "%d/%d 重" % [GameState.get_skill_level(key), cap]
@@ -2603,6 +2650,8 @@ func _on_navigate_to_source(source: Dictionary) -> void:
 			if combat_panel != null and combat_panel.has_method("select_source"):
 				combat_panel.select_source(String(source.get("zone_id", "")),
 					String(source.get("enemy_id", "")))
+		"tower":
+			_show_panel("tower")
 		"farm":
 			_show_panel("farm")
 		"shop":
@@ -2703,6 +2752,87 @@ func _refresh_nav() -> void:
 func _refresh_character_nav_dot() -> void:
 	if _character_nav_dot != null:
 		_character_nav_dot.visible = _can_tribulate()
+
+
+## 主界面 0 秒首检：与 BootScene 待弹、15 分钟静默检测共用同一桥接去重。
+func _check_apk_update_async() -> void:
+	if _apk_update_busy:
+		return
+	_apk_update_busy = true
+	var current: int = BootSceneScript.current_effective_rev()
+	var result: Dictionary = await ApkUpdateBridgeScript.fetch_version_info(current)
+	_apk_update_busy = false
+	if not bool(result.get("ok", false)):
+		return
+	var data: Dictionary = result.get("data", {})
+	ApkUpdateBridgeScript.observe_version_data(data)
+	var release: Dictionary = ApkUpdateBridgeScript.normalize_release(
+		data.get("latest_apk", null))
+	if release.is_empty() or not ApkUpdateBridgeScript.is_newer(release):
+		return
+	if await ApkUpdateBridgeScript.prompt_when_clear(release,
+			Callable(self, "_silent_save_for_apk"), get_tree()):
+		_patch_update_available = true
+		EventBus.patch_update_available.emit(true)
+		_refresh_attention()
+
+
+## 启动阶段 / 静默检测发现的整包新版本：进入主界面后弹一次。
+func _maybe_show_pending_apk_update() -> void:
+	var release: Dictionary = ApkUpdateBridgeScript.consume_pending()
+	if release.is_empty():
+		return
+	if await ApkUpdateBridgeScript.prompt_when_clear(release,
+			Callable(self, "_silent_save_for_apk"), get_tree()):
+		_patch_update_available = true
+		EventBus.patch_update_available.emit(true)
+		_refresh_attention()
+
+
+func _silent_save_for_apk() -> void:
+	if CloudSaveManager == null or not CloudSaveManager.has_token() \
+			or CloudSaveManager.is_offline_mode:
+		return
+	CloudSaveManager.call("upload_save", false)
+
+
+## 15 分钟一次静默查新卷 / 整包：整包优先，命中即弹一次并点亮徽标。
+func _silent_check_update() -> void:
+	if _silent_update_busy:
+		return
+	_silent_update_busy = true
+	var current: int = BootSceneScript.current_effective_rev()
+	var result: Dictionary = await ApkUpdateBridgeScript.fetch_version_info(current)
+	_silent_update_busy = false
+	if not bool(result.get("ok", false)):
+		return
+	var data: Dictionary = result.get("data", {})
+	ApkUpdateBridgeScript.observe_version_data(data)
+	var apk: Dictionary = ApkUpdateBridgeScript.consume_pending()
+	if not apk.is_empty() and await ApkUpdateBridgeScript.prompt_when_clear(apk,
+			Callable(self, "_silent_save_for_apk"), get_tree()):
+		_patch_update_available = true
+		EventBus.patch_update_available.emit(true)
+		_refresh_attention()
+		return
+	var latest := int(data.get("latest_patch_rev", 0))
+	var has_update: bool = latest > current
+	if has_update and _panels.has("settings"):
+		var patches: Array = data.get("patches", [])
+		var patch := Dictionary()
+		for value in patches:
+			if typeof(value) == TYPE_DICTIONARY \
+					and int((value as Dictionary).get("rev", 0)) == latest:
+				patch = (value as Dictionary).duplicate(true)
+				break
+		(_panels["settings"] as Control).call("set_pending_update", patch)
+	EventBus.patch_update_available.emit(has_update)
+
+
+func _on_patch_update_available(has_update: bool) -> void:
+	_patch_update_available = has_update
+	_refresh_attention()
+	_refresh_all()
 
 
 ## 激活图标保留原水墨色，未激活用暗灰褐水墨滤镜自然褪色
@@ -3152,6 +3282,16 @@ func _on_dual_unlocked() -> void:
 
 func _on_offline_report_ready(report: Dictionary) -> void:
 	_refresh_all()
+	# 热更兜底：老 APK 的 SaveManager 仍可能以 60 秒阈值发信号。
+	# 10 分钟内只走顶部轻提示，绝不弹 OfflineReportModal。
+	var elapsed := int(report.get("seconds", report.get("elapsed_seconds", 0)))
+	if elapsed < 600:
+		if elapsed > 0:
+			_on_resume_settled(float(elapsed))
+		return
+	# 强制整包更新优先：底包未升级前不展示离线收益玉简，避免抢走唯一操作入口。
+	if ApkUpdateBridgeScript.is_force_required():
+		return
 	if _modal != null:
 		_modal.show_report(report)
 

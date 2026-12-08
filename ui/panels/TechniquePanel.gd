@@ -232,7 +232,10 @@ func _rebuild_slots() -> void:
 	for i in range(4):
 		var slot := PanelContainer.new()
 		slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		slot.custom_minimum_size = Vector2(0, 92)
 		var box := ThemeBuilder.vbox(2)
+		box.alignment = BoxContainer.ALIGNMENT_CENTER
+		box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		slot.add_child(box)
 		var tech_id := ""
 		if i < slot_count and i < GameState.equipped_techniques.size():
@@ -244,36 +247,63 @@ func _rebuild_slots() -> void:
 			ThemeBuilder.COLOR_JADE_DARK if occupied else ThemeBuilder.COLOR_BORDER,
 			8, 2 if occupied else 1, 8))
 		if i >= slot_count:
-			box.add_child(ThemeBuilder.label(SLOT_NAMES[i], ThemeBuilder.FONT_CAPTION,
-				ThemeBuilder.COLOR_TEXT_DIM))
-			box.add_child(ThemeBuilder.label("%s解锁" % String(next_realm.get(i, "更高境界")),
-				ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_TEXT_DIM))
+			var lock_text := "%s解锁" % String(next_realm.get(i, "更高境界"))
+			var lock_label := ThemeBuilder.wrap_label(lock_text, ThemeBuilder.FONT_CAPTION,
+				ThemeBuilder.COLOR_TEXT_DIM)
+			ThemeBuilder.apply_font_size(lock_label, ThemeBuilder.FONT_CAPTION)
+			lock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			lock_label.custom_minimum_size = Vector2(0, 38)
+			lock_label.tooltip_text = SLOT_NAMES[i]
+			box.add_child(lock_label)
+			box.add_child(_slot_height_placeholder())
 			_slots_box.add_child(slot)
 			continue
-		box.add_child(ThemeBuilder.label(SLOT_NAMES[i], ThemeBuilder.FONT_CAPTION,
-			ThemeBuilder.COLOR_JADE_DARK if occupied else ThemeBuilder.COLOR_JADE))
 		if tech_id == "":
-			box.add_child(ThemeBuilder.label("空闲", ThemeBuilder.FONT_CAPTION,
-				ThemeBuilder.COLOR_TEXT_DIM))
+			var idle_label := ThemeBuilder.label("功法槽 · 空闲", ThemeBuilder.FONT_CAPTION,
+				ThemeBuilder.COLOR_TEXT_DIM)
+			ThemeBuilder.apply_font_size(idle_label, ThemeBuilder.FONT_CAPTION)
+			idle_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			idle_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			idle_label.custom_minimum_size = Vector2(0, 38)
+			idle_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			idle_label.tooltip_text = SLOT_NAMES[i]
+			box.add_child(idle_label)
+			box.add_child(_slot_height_placeholder())
 			_slots_box.add_child(slot)
 			continue
 		var tech := DataRegistry.get_technique(tech_id)
-		var name_label := ThemeBuilder.label(tech.name if tech != null else tech_id,
-			ThemeBuilder.FONT_CAPTION)
-		name_label.clip_text = true
-		name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		ThemeBuilder.apply_technique_grade_style(name_label, tech_id)
+		var display_name := tech.name if tech != null else tech_id
+		var name_label := ThemeBuilder.wrap_label(display_name,
+			ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_TEXT_PRIMARY)
+		ThemeBuilder.apply_font_size(name_label, ThemeBuilder.FONT_CAPTION)
+		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		name_label.custom_minimum_size = Vector2(0, 38)
+		name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		name_label.clip_text = false
+		name_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		name_label.tooltip_text = "《%s》" % display_name
+		if not ThemeBuilder.apply_technique_grade_style(name_label, tech_id) and tech != null:
+			name_label.add_theme_color_override("font_color", _school_color(tech.school))
 		box.add_child(name_label)
 		var off := ThemeBuilder.small_button("卸下")
+		off.custom_minimum_size = Vector2(0, ThemeBuilder.TOUCH_MIN)
 		off.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		ThemeBuilder.apply_withdraw_button(off)
-		ThemeBuilder.clip_button_text(off, "卸下《%s》" % (tech.name if tech != null else tech_id))
+		ThemeBuilder.clip_button_text(off, "卸下《%s》" % display_name)
 		off.pressed.connect(func() -> void:
 			GameState.unequip_technique(tech_id)
 			_play_equip_stamp(slot)
 		)
 		box.add_child(off)
 		_slots_box.add_child(slot)
+
+
+func _slot_height_placeholder() -> Control:
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(0, ThemeBuilder.TOUCH_MIN)
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return spacer
 
 
 func _build_card(tech: TechniqueData) -> PanelContainer:

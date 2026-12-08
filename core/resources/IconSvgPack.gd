@@ -82,11 +82,16 @@ const TEMPLATES: Dictionary = {
 	</svg>""",
 
 	"ui_dao_body": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
-		<circle cx="24" cy="14" r="5" stroke="{C1}" stroke-width="2.2" fill="{C2}" fill-opacity="0.22"/>
-		<path d="M21 9 C22 6.5 26 6.5 27 9" stroke="{C1}" stroke-width="1.8" stroke-linecap="round"/>
-		<path d="M13 36 C13 27 17.5 22 24 22 C30.5 22 35 27 35 36" stroke="{C1}" stroke-width="2.2" stroke-linecap="round" fill="{C2}" fill-opacity="0.16"/>
-		<path d="M10 38 C16 35 32 35 38 38" stroke="{C2}" stroke-width="2.0" stroke-linecap="round"/>
-		<circle cx="24" cy="29" r="2.2" fill="{C2}"/>
+		<circle cx="24" cy="20" r="14" stroke="{C2}" stroke-width="1.6" stroke-dasharray="3 2.5" opacity="0.75"/>
+		<path d="M9 42 C10 33 16 29 24 29 C32 29 38 33 39 42 Z" fill="#D5E7E0" stroke="{C1}" stroke-width="2.5" stroke-linejoin="round"/>
+		<path d="M19 29.5 L26 38.5 M29 29.5 L23 35.5" stroke="#215A4F" stroke-width="2.2" stroke-linecap="round"/>
+		<path d="M24 38.5 V42" stroke="#215A4F" stroke-width="2.0" stroke-linecap="round"/>
+		<path d="M16.5 9.5 L31.5 9.5" stroke="{C2}" stroke-width="2.2" stroke-linecap="round"/>
+		<circle cx="32.2" cy="9.5" r="1.6" fill="{C2}"/>
+		<path d="M20.5 11.5 C20.5 7.5 27.5 7.5 27.5 11.5 Z" fill="{C1}" stroke="{C1}" stroke-width="1.6" stroke-linejoin="round"/>
+		<circle cx="24" cy="19" r="7.5" fill="#FBF6EC" stroke="{C1}" stroke-width="2.5"/>
+		<path d="M17 17 C19.5 14 28.5 14 31 17" stroke="{C1}" stroke-width="2.2" stroke-linecap="round"/>
+		<path d="M24 16.5 L25 18 L24 19.5 L23 18 Z" fill="{C2}"/>
 	</svg>""",
 
 	"ui_slot_weapon": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">

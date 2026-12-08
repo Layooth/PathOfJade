@@ -6,7 +6,8 @@ const SAVE_PATH: String = "user://save_data.json"
 const BACKUP_PATH: String = "user://save_data.backup.json"
 const EXPORT_PATH: String = "user://jade_codex_export.json"
 const AUTOSAVE_INTERVAL: float = 20.0
-const OFFLINE_REPORT_THRESHOLD: float = 60.0
+## 前台恢复/离线结算：不足 10 分钟只静默补算，达到 10 分钟才弹正式玉简。
+const OFFLINE_REPORT_THRESHOLD: float = 600.0
 ## 备份刷新节流：只保留同一份 .bak 覆盖写，且最多每 5 分钟刷新一次
 const BACKUP_REFRESH_INTERVAL: float = 300.0
 ## 曲线版本：v1 极旧档 / v2 = 0.50·0.45 且池 900·1.0 / v3 = 15 天飞升节奏 / v4 = 31 境·150 级
@@ -52,6 +53,8 @@ var last_saved_unix: float = 0.0
 
 var _autosave_timer: float = 0.0
 var _loaded: bool = false
+## 本地玉简签名校验失败时置位；不再静默应用异常数值
+var local_tampered_save: bool = false
 ## 上次覆盖 .bak 的系统时间（Unix 秒）
 var _last_backup_unix: float = 0.0
 
@@ -83,7 +86,7 @@ func _process(delta: float) -> void:
 
 	# 兜底：某些机型不派发 RESUMED 通知时，用「超长帧」识别后台空档
 	if delta > RESUME_SETTLE_MIN:
-		var gap_start := Time.get_unix_time_from_system() - delta
+		var gap_start := now_unix() - delta
 		if gap_start >= _last_settle_wall_unix:
 			_settle_offline(delta)
 		_processed_seconds += 0.5
@@ -126,7 +129,7 @@ func _handle_suspend() -> void:
 		return
 	if _suspend_wall_unix > 0.0:
 		return
-	_suspend_wall_unix = Time.get_unix_time_from_system()
+	_suspend_wall_unix = now_unix()
 	_suspend_processed = _processed_seconds
 	save_game(false)
 
@@ -137,7 +140,7 @@ func _handle_resume() -> void:
 		return
 	if _suspend_wall_unix <= 0.0:
 		return
-	var now := Time.get_unix_time_from_system()
+	var now := now_unix()
 	var wall_gap := maxf(0.0, now - _suspend_wall_unix)
 	var played := maxf(0.0, _processed_seconds - _suspend_processed)
 	var idle_gap := maxf(0.0, wall_gap - played)
@@ -154,10 +157,10 @@ func _settle_offline(seconds: float) -> void:
 		return
 	_resume_guard = true
 	var report := _run_offline_quiet(seconds)
-	_last_settle_wall_unix = Time.get_unix_time_from_system()
+	_last_settle_wall_unix = now_unix()
 	save_game(false)
-	# 零收益闭关：不弹「闭关收益玉简」阻塞弹窗——超 1 分钟只一句温和轻提示，
-	# 不足 1 分钟完全静默（避免空窗空文案）
+	# 零收益闭关：不弹「闭关收益玉简」阻塞弹窗——满 10 分钟只一句温和轻提示，
+	# 不足 10 分钟完全静默（避免空窗空文案）
 	if seconds >= OFFLINE_REPORT_THRESHOLD:
 		if report_has_gains(report):
 			EventBus.offline_report_ready.emit(report)
@@ -250,6 +253,23 @@ func has_meaningful_progress() -> bool:
 	return false
 
 
+## 可信当前 Unix 时间：优先 CloudSaveManager 服务端锚点，未联网才回退系统时间。
+func now_unix() -> float:
+	if CloudSaveManager != null and CloudSaveManager.has_method("get_trusted_unix_time"):
+		return float(CloudSaveManager.get_trusted_unix_time())
+	return Time.get_unix_time_from_system()
+
+
+## 离线跨度守护：负差回 0，超过当前境界离线小时上限时截断，防止改系统时钟爆收益。
+func offline_delta_seconds(saved_at: float) -> float:
+	var delta := maxf(0.0, now_unix() - saved_at)
+	var cap_hours := 24.0
+	if GameState != null and GameState.has_method("get_offline_cap_hours"):
+		cap_hours = maxf(1.0, float(GameState.get_offline_cap_hours()))
+	var cap_seconds := cap_hours * 3600.0
+	return minf(delta, cap_seconds)
+
+
 func get_save_path() -> String:
 	return ProjectSettings.globalize_path(SAVE_PATH)
 
@@ -260,7 +280,7 @@ func get_export_path() -> String:
 
 ## 当前完整存档字典（与写盘结构一致）；云篆上传直接复用，避免读旧文件漏掉刚产出的进度
 func build_save_payload() -> Dictionary:
-	var saved_at := Time.get_unix_time_from_system()
+	var saved_at := now_unix()
 	return {
 		"version": 1,
 		"exp_curve_version": EXP_CURVE_VERSION,
@@ -272,6 +292,7 @@ func build_save_payload() -> Dictionary:
 
 func save_game(notify: bool = true) -> bool:
 	var payload := build_save_payload()
+	payload["_sig"] = save_signature(payload)
 	var saved_at := float(payload.get("saved_at", 0.0))
 	# 紧凑序列化（不带缩进）：同一份状态体积约为美化格式的 1/2~1/3
 	var text := JSON.stringify(payload)
@@ -299,6 +320,57 @@ func save_game(notify: bool = true) -> bool:
 		EventBus.game_saved.emit(get_save_path())
 		EventBus.toast.emit("道途已刻入玉简")
 	return true
+
+
+## 本地玉简防记事本篡改签名。只防文本改档，不是加密；盐值也刻意做内部混淆。
+const SAVE_SIG_SALT: String = "JadeCodex::SaveSig::v1::jX7P2mVt9KqW4nCz"
+
+
+## 只对核心数据稳定序列化；_sig 自身不参与摘要。
+func save_signature(payload: Dictionary) -> String:
+	var core := payload.duplicate(true)
+	core.erase("_sig")
+	var ctx := HashingContext.new()
+	if ctx.start(HashingContext.HASH_SHA256) != OK:
+		return ""
+	if ctx.update((SAVE_SIG_SALT + "\n" + canonical_save_json(core)).to_utf8_buffer()) != OK:
+		return ""
+	return Marshalls.raw_to_base64(ctx.finish())
+
+
+## 规范化序列化：字典键排序，数组保序，数字统一格式，避免 int/float 抖动。
+func canonical_save_json(value: Variant) -> String:
+	match typeof(value):
+		TYPE_NIL:
+			return "null"
+		TYPE_BOOL:
+			return "true" if bool(value) else "false"
+		TYPE_STRING:
+			return JSON.stringify(str(value))
+		TYPE_INT, TYPE_FLOAT:
+			var number := float(value)
+			if is_equal_approx(number, roundf(number)) and absf(number) < 1e15:
+				return str(int(roundf(number)))
+			return str(number)
+		TYPE_ARRAY:
+			var parts: PackedStringArray = PackedStringArray()
+			for item in value:
+				parts.append(canonical_save_json(item))
+			return "[" + ",".join(parts) + "]"
+		TYPE_DICTIONARY:
+			var keys := (value as Dictionary).keys()
+			keys.sort()
+			var parts: PackedStringArray = PackedStringArray()
+			for key in keys:
+				parts.append(JSON.stringify(str(key)) + ":" + canonical_save_json((value as Dictionary).get(key, null)))
+			return "{" + ",".join(parts) + "}"
+		_:
+			return JSON.stringify(str(value))
+
+
+## 清除签名异常标记；云端拉回正本后调用。
+func clear_tamper_state() -> void:
+	local_tampered_save = false
 
 
 ## 读档 / 云导入后的槽位恢复：只清实时计时进度，不清空合法运转槽。
@@ -329,7 +401,7 @@ func load_game() -> bool:
 		GameState.reset()
 		GameState.stop_all_actions()
 		_loaded = true
-		_last_settle_wall_unix = Time.get_unix_time_from_system()
+		_last_settle_wall_unix = now_unix()
 		EventBus.game_loaded.emit()
 		EventBus.toast.emit("初入道途，先炼气一层")
 		return false
@@ -347,6 +419,14 @@ func load_game() -> bool:
 		push_error("存档格式损坏，尝试读取备份")
 		return _load_backup()
 	var data: Dictionary = parsed
+	var stored_sig := String(data.get("_sig", ""))
+	if stored_sig != "":
+		var check_payload := data.duplicate(true)
+		check_payload.erase("_sig")
+		if save_signature(check_payload) != stored_sig:
+			_reject_tampered_save()
+			return false
+	local_tampered_save = false
 	var state_variant: Variant = data.get("state", {})
 	if typeof(state_variant) != TYPE_DICTIONARY:
 		state_variant = data
@@ -358,22 +438,22 @@ func load_game() -> bool:
 	FarmManager.from_dict(state.get("farm_plots", []))
 	var saved_at := float(data.get("saved_at", 0.0))
 	last_saved_unix = saved_at
-	var now := Time.get_unix_time_from_system()
-	var delta := maxf(0.0, now - saved_at)
+	var now := now_unix()
+	var delta := offline_delta_seconds(saved_at)
 	if bool(state.get("combat_active", false)):
 		CombatEngine.resume_from_save(GameState.selected_enemy_id)
 	# 离线聚合必须早于清进度：_run_offline 依赖 from_dict 恢复的 active_slots
 	var report: Dictionary = {}
 	if delta > 1.0:
 		report = _run_offline_quiet(delta)
-		_last_settle_wall_unix = Time.get_unix_time_from_system()
+		_last_settle_wall_unix = now_unix()
 	# 离线已按完整时长折算；只归零实时计时进度，保留仍可继续的运转槽
 	_prepare_actions_after_load()
 	_loaded = true
 	save_game(false)
 	EventBus.game_loaded.emit()
 	if not report.is_empty():
-		# 与 _settle_offline 同口径：零收益不弹模态窗，超 1 分钟轻提示、不足则静默
+		# 与 _settle_offline 同口径：零收益不弹模态窗，满 10 分钟轻提示、不足则静默
 		if delta >= OFFLINE_REPORT_THRESHOLD:
 			if report_has_gains(report):
 				EventBus.offline_report_ready.emit(report)
@@ -382,6 +462,19 @@ func load_game() -> bool:
 		elif report_has_gains(report):
 			EventBus.toast.emit("神游片刻，已纳 %s 闭关所得" % GameFormulas.format_duration(delta))
 	return true
+
+
+## 签名不符：不应用任何篡改数值，保持干净空态并引导云端恢复。
+func _reject_tampered_save() -> void:
+	GameState.reset()
+	GameState.stop_all_actions()
+	local_tampered_save = true
+	if CloudSaveManager != null:
+		CloudSaveManager.set("local_save_tampered", true)
+	_loaded = true
+	_last_settle_wall_unix = now_unix()
+	EventBus.game_loaded.emit()
+	EventBus.toast.emit("检测到本机玉简残缺异常，请前往设置拉取云端玉简或重修")
 
 
 func _load_backup() -> bool:
@@ -411,7 +504,7 @@ func reset_save() -> void:
 	if FileAccess.file_exists(SAVE_PATH):
 		DirAccess.remove_absolute(SAVE_PATH)
 	_loaded = true
-	_last_settle_wall_unix = Time.get_unix_time_from_system()
+	_last_settle_wall_unix = now_unix()
 	save_game(false)
 	EventBus.game_loaded.emit()
 	EventBus.toast.emit("已重开道途，一切归元")
@@ -431,7 +524,7 @@ func clear_local_save() -> void:
 	if FileAccess.file_exists(BACKUP_PATH):
 		DirAccess.remove_absolute(BACKUP_PATH)
 	_loaded = true
-	_last_settle_wall_unix = Time.get_unix_time_from_system()
+	_last_settle_wall_unix = now_unix()
 	EventBus.game_loaded.emit()
 
 
@@ -439,7 +532,7 @@ func export_save_json() -> String:
 	var payload := {
 		"version": 1,
 		"exp_curve_version": EXP_CURVE_VERSION,
-		"saved_at": Time.get_unix_time_from_system(),
+		"saved_at": now_unix(),
 		"saved_at_text": Time.get_datetime_string_from_system(),
 		"state": GameState.to_dict(),
 	}
@@ -466,6 +559,7 @@ func import_save_json(text: String) -> bool:
 		EventBus.toast.emit("导入失败：缺少 state 字段")
 		return false
 	_mark_save_unowned()
+	clear_tamper_state()
 	GameState.stop_all_actions()
 	GameState.from_dict(state_variant)
 	# 导入的旧档同样执行一次保级迁移
@@ -476,7 +570,7 @@ func import_save_json(text: String) -> bool:
 	# 绝不在这里把恢复出来的槽位再次清零
 	_prepare_actions_after_load()
 	_loaded = true
-	_last_settle_wall_unix = Time.get_unix_time_from_system()
+	_last_settle_wall_unix = now_unix()
 	save_game(false)
 	EventBus.game_loaded.emit()
 	EventBus.toast.emit("存档导入成功")

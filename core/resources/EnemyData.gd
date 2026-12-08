@@ -37,10 +37,10 @@ func get_loot_text() -> String:
 		var item_id := String(dict.get("item_id", ""))
 		var lo := int(dict.get("min", 1))
 		var hi := int(dict.get("max", lo))
-		var chance := float(dict.get("chance", 1.0))
-		# 大数走万/亿紧凑格式：「灵石 60万~80万（100%）」，消除一长串零
+		# 大数走万/亿紧凑格式：「灵石 60万~80万」，消除一长串零。
+		# 概率只在图鉴 / 详情说明中可见，行内掉落串保持清爽。
 		var amount_text := "×%s" % GameFormulas.format_num(float(lo)) if lo == hi \
 			else "%s~%s" % [GameFormulas.format_num(float(lo)),
 				GameFormulas.format_num(float(hi))]
-		parts.append("%s %s（%d%%）" % [DataRegistry.get_item_name(item_id), amount_text, int(round(chance * 100.0))])
-	return "，".join(parts)
+		parts.append("%s %s" % [DataRegistry.get_item_name(item_id), amount_text])
+	return " · ".join(parts)

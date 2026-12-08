@@ -25,7 +25,7 @@ const SCRIPTURE_GROUPS: Array = [
 		"title": "第二章 · 百艺、火候与三才",
 		"rows": [
 			["百艺分野", "采药、伐木、开矿、丹道、器道、符箓与吐纳，各成一门。"],
-			["重数封顶", "百艺重数随大境界封顶；达到当前上限显示「已臻化境」，产出不中断。"],
+			["重数封顶", "百艺重数随大境界封顶；受本境上限锁定时显示「本境圆满」，破境后可续修；仅 150 重最终上限显示「已臻化境」，产出不中断。"],
 			["单卡火候", "每张动作卡单修火候，专精该动作，逐步缩短耗时并增添翻倍机缘。"],
 			["悟道池", "火候经验汇入悟道池；圆满时显示「悟道圆满」，四档进度依次惠及经验、耗时、免料与双倍、会心。"],
 			["三才运转", "主修自始即有；筑基开分神，金丹初期开化身，共三槽。"],
@@ -113,12 +113,19 @@ const EFFECT_LABELS: Dictionary = {
 	"meditate_xp": "吐纳修为", "heal_pct": "回血效果",
 }
 
+## 五档里程碑的紧凑短文案：用于顶部单行摘要，完整加成在「加成」弹窗内展示。
+const MILESTONE_BRIEF: Array = [
+	"经验+5%", "双倍+3%", "气血/灵田+10%", "耗时-5%", "攻击+15%",
+]
+
 var _tab: String = "material"
 var _tab_buttons: Dictionary = {}
 var _bar: ProgressBar
 var _percent_label: Label
 var _count_label: Label
-var _milestone_row: HFlowContainer
+var _milestone_strip: HBoxContainer
+var _milestone_summary: Label
+var _milestone_button: Button
 
 
 ## 进度条上的鎏金菱形里程碑刻度（20/40/60/80%，纯 _draw 零节点开销）
@@ -151,6 +158,7 @@ func _ready() -> void:
 	EventBus.inventory_changed.connect(_queue_rebuild)
 	EventBus.technique_changed.connect(_queue_rebuild)
 	EventBus.game_loaded.connect(_queue_rebuild)
+	EventBus.font_scale_changed.connect(_on_font_scale_changed)
 	visibility_changed.connect(_on_visibility_changed)
 	_refresh_tab_styles()
 	rebuild()
@@ -197,10 +205,28 @@ func _build() -> void:
 	ticks.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar_wrap.add_child(ticks)
 	ticks.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_milestone_row = HFlowContainer.new()
-	_milestone_row.add_theme_constant_override("h_separation", 4)
-	_milestone_row.add_theme_constant_override("v_separation", 4)
-	head.add_child(_milestone_row)
+	# 单行紧凑摘要 + 右侧「加成」小按钮；五档完整说明收进 BottomSheet，
+	# 不再用 5 枚长胶囊占满 3 行。
+	_milestone_strip = ThemeBuilder.hbox(6)
+	_milestone_strip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(_milestone_strip)
+	_milestone_summary = ThemeBuilder.label("", ThemeBuilder.FONT_CAPTION,
+		ThemeBuilder.COLOR_TEXT_SECONDARY)
+	_milestone_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_milestone_summary.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_milestone_summary.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ThemeBuilder.apply_font_size(_milestone_summary, ThemeBuilder.FONT_CAPTION)
+	_milestone_strip.add_child(_milestone_summary)
+	_milestone_button = ThemeBuilder.small_button("加成")
+	_milestone_button.custom_minimum_size = Vector2(60, ThemeBuilder.TOUCH_MIN)
+	_milestone_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_milestone_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_milestone_button.tooltip_text = "查看五档收集加成与激活状态"
+	ThemeBuilder.apply_font_size(_milestone_button, ThemeBuilder.FONT_CAPTION)
+	_milestone_button.pressed.connect(_show_milestone_sheet)
+	_milestone_strip.add_child(_milestone_button)
+	_milestone_strip.resized.connect(_fit_milestone_summary)
+	_fit_milestone_summary.call_deferred()
 
 	var filter_row := ThemeBuilder.hbox(6)
 	root.add_child(filter_row)
@@ -236,6 +262,8 @@ func _on_layout_changed(mode: int, _vp: Vector2, workspace: float) -> void:
 
 
 func _apply_width(_workspace: float) -> void:
+	# 宽度或字档变化后重新选择能塞进单行的摘要版本
+	_fit_milestone_summary.call_deferred()
 	if _grid == null:
 		return
 	if _tab == "scripture":
@@ -248,6 +276,89 @@ func _apply_width(_workspace: float) -> void:
 			_grid.columns = 4
 		_:
 			_grid.columns = 3
+
+
+func _on_font_scale_changed(_scale: float) -> void:
+	_fit_milestone_summary.call_deferred()
+
+
+func _milestone_reached_count(percent: float) -> int:
+	var count := 0
+	for entry in MILESTONES:
+		if percent + 0.0001 >= float((entry as Dictionary)["percent"]):
+			count += 1
+	return count
+
+
+## 摘要候选：从完整句到极简句，按可用宽度挑最长且不折行的一版。
+func _milestone_summary_variants(percent: float) -> Array:
+	var reached := _milestone_reached_count(percent)
+	if reached >= MILESTONES.size():
+		return ["万象圆满 · 全部加成已激活"]
+	var next: Dictionary = MILESTONES[reached]
+	var next_pct := int(round(float(next["percent"]) * 100.0))
+	var next_brief := String(MILESTONE_BRIEF[reached])
+	if reached == 0:
+		return [
+			"集齐 20%% 起激活全门加成 · 下阶 %d%%（%s）" % [next_pct, next_brief],
+			"下阶 %d%%：%s" % [next_pct, next_brief],
+			"下阶 %d%%" % next_pct,
+		]
+	var active_brief := String(MILESTONE_BRIEF[reached - 1])
+	return [
+		"已激活：%s · 下阶 %d%%（%s）" % [active_brief, next_pct, next_brief],
+		"已激活 %d 档 · 下阶 %d%%（%s）" % [reached, next_pct, next_brief],
+		"已激活 %d 档 · 下阶 %d%%" % [reached, next_pct],
+	]
+
+
+func _update_milestone_summary() -> void:
+	_fit_milestone_summary.call_deferred()
+
+
+func _fit_milestone_summary() -> void:
+	if _milestone_summary == null or _milestone_strip == null or _milestone_button == null:
+		return
+	var avail := _milestone_strip.size.x - _milestone_button.size.x - 6.0
+	if avail <= 0.0:
+		return
+	var font := _milestone_summary.get_theme_font("font")
+	if font == null:
+		return
+	var font_size := _milestone_summary.get_theme_font_size("font_size")
+	var variants := _milestone_summary_variants(GameState.get_codex_percent())
+	var chosen := String(variants[variants.size() - 1])
+	for variant in variants:
+		var text_value := String(variant)
+		if font.get_string_size(text_value, HORIZONTAL_ALIGNMENT_LEFT, -1,
+				font_size).x <= avail:
+			chosen = text_value
+			break
+	_milestone_summary.text = chosen
+
+
+## 「加成」小按钮：BottomSheet 完整展示五档效果与激活状态。
+func _show_milestone_sheet() -> void:
+	var percent := GameState.get_codex_percent()
+	var rows: Array = []
+	for i in MILESTONES.size():
+		var entry: Dictionary = MILESTONES[i]
+		var milestone_pct := int(round(float(entry["percent"]) * 100.0))
+		var reached := percent + 0.0001 >= float(entry["percent"])
+		rows.append({
+			"text": "%d%% · %s" % [milestone_pct, String(MILESTONE_BRIEF[i])],
+			"desc": "已激活，加成生效" if reached else "未激活",
+			"color": ThemeBuilder.COLOR_TEXT_JADE if reached else ThemeBuilder.COLOR_TEXT_SECONDARY,
+		})
+	rows.append({
+		"text": "当前收集度",
+		"desc": "%d%% · %d / %d" % [
+			int(round(percent * 100.0)), GameState.get_codex_found(),
+			GameState.get_codex_total()],
+		"color": ThemeBuilder.COLOR_TEXT_PRIMARY,
+	})
+	BottomSheet.show_text("万象玉简 · 加成五档", rows,
+		ThemeBuilder.COLOR_TEXT_TITLE_GOLD)
 
 
 func _on_tab_pressed(key: String) -> void:
@@ -308,34 +419,11 @@ func rebuild() -> void:
 	_percent_label.text = "%d%%" % int(round(percent * 100.0))
 	_count_label.text = "· %d / %d" % [GameState.get_codex_found(), GameState.get_codex_total()]
 	_bar.value = percent
+	# 每轮重算单行摘要（不依赖网格签名早退），保证收集度一有变化就同步
+	_update_milestone_summary()
 	if signature == _grid_signature and _grid.get_child_count() > 0:
 		return
 	_grid_signature = signature
-	for child in _milestone_row.get_children():
-		_milestone_row.remove_child(child)
-		child.queue_free()
-	for entry in MILESTONES:
-		var dict: Dictionary = entry
-		var reached := percent + 0.0001 >= float(dict["percent"])
-		var text_value := "%d%% %s" % [
-			int(round(float(dict["percent"]) * 100.0)), String(dict["label"])]
-		# 轻量通透徽标（非厚重实底块）：达成=浅玉青底玉青字带勾，未达=宣纸灰底暖灰字
-		var badge := PanelContainer.new()
-		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		var bg := Color(0.85, 0.92, 0.89, 1.0) if reached else ThemeBuilder.COLOR_SUBTLE
-		var edge := ThemeBuilder.COLOR_TEXT_JADE if reached else ThemeBuilder.COLOR_BORDER
-		var box := ThemeBuilder.panel_box(bg, edge, 8, 1, 0)
-		box.content_margin_left = 6
-		box.content_margin_right = 6
-		box.content_margin_top = 2
-		box.content_margin_bottom = 2
-		badge.add_theme_stylebox_override("panel", box)
-		var lbl := ThemeBuilder.label(("✓ " if reached else "") + text_value,
-			ThemeBuilder.FONT_CAPTION,
-			ThemeBuilder.COLOR_TEXT_JADE if reached else ThemeBuilder.COLOR_TEXT_SECONDARY)
-		badge.add_child(lbl)
-		_milestone_row.add_child(badge)
 
 	_apply_width(EventBus.workspace_width)
 	# 换分页才整页重建；同一分页内的状态变化走卡片池复用

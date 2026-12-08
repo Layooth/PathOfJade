@@ -6,11 +6,13 @@ extends Control
 const BOARD_REALM: String = "realm"
 const BOARD_TOWER: String = "tower"
 const BOARD_STONES: String = "stones"
+## 三榜各自缓存 20 秒，与服务端 leaderboardTTL 对齐；手动刷新冷却仅约束当前榜。
+const CACHE_TTL_MS: int = 20000
 const REFRESH_COOLDOWN_MS: int = 10000
 const ROW_MARGIN: int = 8
 const LIST_WIDTH: float = 344.0
 
-const LOADING_TEXT: String = "正在感应天道名录……"
+const LOADING_TEXT: String = "推演天机中..."
 const OFFLINE_TITLE: String = "闭关独修中 · 暂未观榜"
 const OFFLINE_BODY: String = "当前处于离线闭关状态，无法感应诸天同道名录。登录仙籍后即可观览境界、镇魔塔与灵石三榜，并记入自身名次。"
 const EMPTY_TEXT: String = "尚无同道上榜，同步云篆后即可入榜"
@@ -29,9 +31,12 @@ var _notice_title: Label
 var _notice_body: Label
 var _notice_button: Button
 var _refresh_button: Button
+## kind -> {"data": Dictionary, "at_ms": int}，仅内存缓存，不写存档
 var _cache: Dictionary = {}
-var _is_loading: bool = false
-var _last_request_ms: int = -REFRESH_COOLDOWN_MS
+## kind -> 上次请求毫秒；切榜互不干扰
+var _last_request_ms: Dictionary = {}
+## kind -> 是否已有在途请求；允许不同榜并发，同榜去重
+var _inflight: Dictionary = {}
 
 
 func _ready() -> void:
@@ -59,10 +64,23 @@ func _is_logged_in() -> bool:
 
 
 ## 由 MainShell 在切到本页时调用，仅此处/手动刷新触发请求，无后台轮询。
+## 进榜前先按需补传本地摘要，避免道身已有修为而榜单仍显示旧值。
 func on_panel_opened() -> void:
 	_apply_session_view()
 	if _is_logged_in():
-		_request_board(_current_board, false)
+		_refresh_board_with_sync(_current_board, false)
+
+
+## 摘要有变化才补传；补传成功后清掉本榜客户端缓存，立即拉取新数据。
+func _refresh_board_with_sync(kind: String, manual: bool) -> void:
+	if _is_logged_in() and CloudSaveManager.has_method("sync_summary_if_needed"):
+		var synced: bool = await CloudSaveManager.sync_summary_if_needed()
+		if not is_inside_tree():
+			return
+		if synced:
+			_cache.clear()
+			_last_request_ms.erase(kind)
+	_show_board(kind, manual)
 
 
 func _build_ui() -> void:
@@ -108,7 +126,7 @@ func _build_header() -> PanelContainer:
 	_refresh_button = ThemeBuilder.small_button("刷新")
 	_refresh_button.custom_minimum_size = Vector2(58, ThemeBuilder.TOUCH_MIN)
 	_refresh_button.size_flags_horizontal = Control.SIZE_SHRINK_END
-	ThemeBuilder.clip_button_text(_refresh_button, "刷新天道榜（10 息内仅一次）")
+	ThemeBuilder.clip_button_text(_refresh_button, "刷新当前榜单（10 息内仅一次）")
 	_refresh_button.pressed.connect(_on_refresh_pressed)
 	title_row.add_child(_refresh_button)
 	var help_button := ThemeBuilder.create_help_button(_show_help)
@@ -212,7 +230,7 @@ func _show_help() -> void:
 	BottomSheet.show_help("天道榜 · 说明", [
 		{"text": "榜单范围", "desc": "榜单统计已同步玉简云篆的同道，服务端约每 20 秒刷新。"},
 		{"text": "我的名次", "desc": "自身名次按全服实时数据单独折算，即使未进前 50 也会显示。"},
-		{"text": "三榜口径", "desc": "境界榜按境界与修为排序，镇魔塔榜按历史最高层排序，灵石榜按灵石数量排序。"},
+		{"text": "三榜口径", "desc": "境界榜按境界与「当前境界修为」排序，镇魔塔榜按历史最高层排序，灵石榜按灵石数量排序。"},
 	])
 
 
@@ -224,10 +242,7 @@ func _on_tab_pressed(kind: String) -> void:
 		return
 	_current_board = kind
 	_refresh_tab_styles()
-	if _cache.has(kind):
-		_render(kind, _cache[kind])
-	else:
-		_request_board(kind, false)
+	_show_board(kind, false)
 
 
 func _refresh_tab_styles() -> void:
@@ -242,7 +257,7 @@ func _on_refresh_pressed() -> void:
 	if not _is_logged_in():
 		_show_offline_state()
 		return
-	_request_board(_current_board, true)
+	_refresh_board_with_sync(_current_board, true)
 
 
 func _on_go_login_pressed() -> void:
@@ -261,14 +276,13 @@ func _apply_session_view() -> void:
 		_tabs_container.visible = true
 	if _refresh_button != null:
 		_refresh_button.visible = true
-	if _cache.has(_current_board):
-		_render(_current_board, _cache[_current_board])
+	if _fresh_cache(_current_board) != null:
+		_render(_current_board, _fresh_cache(_current_board))
 	else:
-		_show_notice(LOADING_TEXT, "稍候片刻，三榜名录即将展开。", false)
+		_show_notice(LOADING_TEXT, "稍候片刻，本榜名录即将展开。", false)
 
 
 func _show_offline_state() -> void:
-	_is_loading = false
 	if _refresh_button != null:
 		_refresh_button.visible = false
 	if _tabs_container != null:
@@ -283,6 +297,8 @@ func _show_offline_state() -> void:
 func _show_notice(title_text: String, body_text: String, show_login: bool) -> void:
 	if _notice_box == null:
 		return
+	# 任何占位态都不允许残留上一榜列表
+	_clear_list()
 	_notice_box.visible = true
 	_notice_title.text = title_text
 	_notice_body.text = body_text
@@ -306,21 +322,44 @@ func _show_list() -> void:
 		_refresh_button.visible = _is_logged_in()
 
 
-func _request_board(kind: String, manual: bool) -> void:
+## 切榜 / 手动刷新统一入口：缓存命中零请求；否则只按本榜冷却与在途状态处理。
+func _show_board(kind: String, manual: bool) -> void:
 	if not _is_logged_in():
 		_show_offline_state()
 		return
-	if _is_loading:
-		return
 	var now := Time.get_ticks_msec()
-	if now - _last_request_ms < REFRESH_COOLDOWN_MS:
-		if manual:
-			EventBus.toast.emit("天机尚在推演，稍候再问天道榜")
+	if manual and now - int(_last_request_ms.get(kind, -REFRESH_COOLDOWN_MS)) \
+			< REFRESH_COOLDOWN_MS:
+		EventBus.toast.emit("天机尚在推演，稍后再试")
 		return
-	_last_request_ms = now
-	_is_loading = true
-	_show_notice(LOADING_TEXT, "稍候片刻，三榜名录即将展开。", false)
+	var cached: Variant = _fresh_cache(kind)
+	if cached != null:
+		_render(kind, cached)
+		return
+	# 旧榜数据先清空，绝不让 realm 列表残留在 tower / stones 标签下
+	_show_notice(LOADING_TEXT, "稍候片刻，本榜名录即将展开。", false)
+	if bool(_inflight.get(kind, false)):
+		return
+	_inflight[kind] = true
+	_last_request_ms[kind] = now
 	CloudSaveManager.fetch_leaderboard(kind, 50)
+
+
+func _fresh_cache(kind: String) -> Variant:
+	if not _cache.has(kind):
+		return null
+	var entry: Dictionary = _cache[kind]
+	if Time.get_ticks_msec() - int(entry.get("at_ms", 0)) >= CACHE_TTL_MS:
+		return null
+	return entry.get("data", null)
+
+
+func _clear_list() -> void:
+	if _list_box == null:
+		return
+	for child in _list_box.get_children():
+		_list_box.remove_child(child)
+		child.queue_free()
 
 
 func _on_leaderboard_loaded(ok: bool, board_type: String, data: Dictionary,
@@ -328,19 +367,19 @@ func _on_leaderboard_loaded(ok: bool, board_type: String, data: Dictionary,
 	if not _is_logged_in():
 		_show_offline_state()
 		return
-	# 迟到/重复响应不得覆盖当前提示态；只有本次请求的首次回调有效
-	if not _is_loading:
+	var kind := board_type.strip_edges()
+	if kind != BOARD_REALM and kind != BOARD_TOWER and kind != BOARD_STONES:
 		return
-	_is_loading = false
+	_inflight[kind] = false
 	if not ok:
-		var detail := message if message != "" else "感应失败，服务端暂无回应。"
-		_show_notice("天道榜暂不可读", detail + "\n" + RETRY_HINT, false)
+		if kind == _current_board:
+			var detail := message if message != "" else "感应失败，服务端暂无回应。"
+			_show_notice("天道榜暂不可读", detail + "\n" + RETRY_HINT, false)
 		return
-	var kind := board_type if board_type != "" else _current_board
-	_cache[kind] = data.duplicate(true)
-	if kind != _current_board:
-		return
-	_render(kind, data)
+	_cache[kind] = {"data": data.duplicate(true), "at_ms": Time.get_ticks_msec()}
+	# 迟到响应只入库，不覆盖当前已选标签（防串榜）
+	if kind == _current_board:
+		_render(kind, data)
 
 
 func _render(kind: String, data: Dictionary) -> void:
@@ -371,6 +410,8 @@ func _render_my_rank(kind: String, mine: Dictionary) -> void:
 		return
 	_my_rank_label.text = "第 %d 名" % rank
 	_my_value_label.text = _core_value(kind, mine)
+	_my_value_label.add_theme_color_override("font_color",
+		_realm_color(mine) if kind == BOARD_REALM else ThemeBuilder.COLOR_TEXT_GOLD)
 
 
 func _make_row(kind: String, entry: Dictionary) -> PanelContainer:
@@ -405,14 +446,19 @@ func _make_row(kind: String, entry: Dictionary) -> PanelContainer:
 	var name_label := _make_label(name_text, ThemeBuilder.FONT_BODY_SUB,
 		ThemeBuilder.COLOR_TEXT_PRIMARY)
 	middle.add_child(name_label)
-	middle.add_child(_make_label(String(entry.get("realm_name", "未知境界")),
-		ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_TEXT_SECONDARY))
+	# 境界榜把境界名移到右侧主列，道号下方改放修为辅助信息。
+	var sub_text := _realm_sub_text(entry) if kind == BOARD_REALM \
+		else String(entry.get("realm_name", "未知境界"))
+	middle.add_child(_make_label(sub_text, ThemeBuilder.FONT_CAPTION,
+		ThemeBuilder.COLOR_TEXT_SECONDARY))
 	var right := ThemeBuilder.vbox(2)
 	right.custom_minimum_size = Vector2(104, 0)
 	right.size_flags_horizontal = Control.SIZE_SHRINK_END
 	row.add_child(right)
+	var value_color := _realm_color(entry) if kind == BOARD_REALM \
+		else ThemeBuilder.COLOR_TEXT_GOLD
 	var value_label := _make_label(_core_value(kind, entry),
-		ThemeBuilder.FONT_BODY_SUB, ThemeBuilder.COLOR_TEXT_GOLD)
+		ThemeBuilder.FONT_BODY_SUB, value_color)
 	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	right.add_child(value_label)
 	return card
@@ -431,5 +477,31 @@ func _core_value(kind: String, entry: Dictionary) -> String:
 		BOARD_STONES:
 			return "灵石 %s" % String(entry.get("spirit_stones", "0"))
 		_:
-			return "修为 %s" % GameFormulas.format_num(
-				float(entry.get("cultivation_xp", 0)))
+			return _realm_display_name(entry)
+
+
+func _realm_display_name(entry: Dictionary) -> String:
+	var raw := String(entry.get("realm_name", "未知境界")).strip_edges()
+	var dot := raw.find("·")
+	return raw.substr(0, dot).strip_edges() if dot >= 0 else raw
+
+
+func _realm_sub_text(entry: Dictionary) -> String:
+	if int(entry.get("realm_order", -1)) >= 30:
+		return "大道圆满"
+	return "当前境界修为 %s" % GameFormulas.format_num(
+		float(entry.get("cultivation_xp", 0)))
+
+
+func _realm_tier(entry: Dictionary) -> int:
+	var order := int(entry.get("realm_order", -1))
+	if order >= 0 and order < DataRegistry.realm_order.size():
+		var realm_id := String(DataRegistry.realm_order[order])
+		var realm: RealmData = DataRegistry.realms.get(realm_id)
+		if realm != null:
+			return realm.tier
+	return 0
+
+
+func _realm_color(entry: Dictionary) -> Color:
+	return ThemeBuilder.realm_tier_color(_realm_tier(entry))

@@ -125,15 +125,18 @@ sudo firewall-cmd --reload
 | POST | `/api/auth/guest` | 否 | **已关闭**：403「内测期间暂未开放自行立籍…」 |
 | POST | `/api/auth/bind` | 否 | **已关闭**：与 guest 相同 403 |
 | POST | `/api/auth/login` | 否 | 道号 + 口令 → 新 JWT（仅管理员发放账号） |
-| GET | `/api/save/meta` | Bearer | 云端摘要（`exists/save_rev/realm_name/spirit_stones/play_seconds/updated_at`） |
+| GET | `/api/save/meta` | Bearer | 云端摘要（`exists/save_rev/realm_name/realm_order/cultivation_xp/tower_floor/spirit_stones/play_seconds/updated_at`） |
 | GET | `/api/save/download` | Bearer | `save_rev + payload_gzip_b64 + updated_at` |
-| POST | `/api/save/upload` | Bearer | `base_rev/force/payload_gzip_b64/...`；冲突返回 **409** + 云端摘要 |
+| POST | `/api/save/upload` | Bearer | `base_rev/force/payload_gzip_b64/...`；版本冲突 4091、非 force 进度倒退 4093，均附云端摘要 |
 | GET | `/api/version?patch_rev=N` | 否 | 仅返回 `rev > N` 的增量补丁 |
 | GET | `/patches/{file}.pck` | 否 | 安全下载（拒绝 `..` 与非 `.pck`） |
 | GET | `/admin` | 否 | 内嵌管理后台页面 |
 | GET | `/api/admin/users` | `X-Admin-Key` | 仙籍 + 云篆总览 |
 | POST | `/api/admin/users` | `X-Admin-Key` | `{"username","password"}` 发号（2~16 字 / ≥6 位） |
 | POST | `/api/admin/users/reset_password` | `X-Admin-Key` | `{"uid","new_password"}` |
+| GET | `/api/admin/users/{uid}/save` | `X-Admin-Key` | 当前云档摘要、完整解压 JSON、最近 15 条历史摘要、31 档境界选项 |
+| POST | `/api/admin/users/{uid}/save` | `X-Admin-Key` | `{"save_json":"..."}` 或 `{"quick":{...}}`；重新 gzip、校准摘要、`save_rev +1` |
+| POST | `/api/admin/users/{uid}/save/rollback` | `X-Admin-Key` | `{"history_id":N}`；先备份当前档再回滚，`save_rev +1` |
 | DELETE | `/api/admin/users/{uid}` 或 POST `/api/admin/users/delete` | `X-Admin-Key` | 删除账号及云篆 |
 | POST | `/api/admin/publish_patch` | `X-Admin-Key` | multipart：`file`(.pck) + `patch_rev` + `notes` |
 
@@ -143,6 +146,7 @@ sudo firewall-cmd --reload
 
 - 发放仙籍（道号 + 初始密令，一键复制「道号 / 密令」给玩家）；
 - 查看全部账号与云篆版本、境界、灵石、累计修行时长；
+- 「仙籍名录 → 云档」查看 / 编辑完整云档 JSON、快捷修正境界 / 修为 / 灵石 / 贡献 / 塔层 / 修行时长，并回滚历史快照；
 - 重置指定账号密令、删除账号及其云篆；
 - 选择 `.pck`、填写 `patch_rev` 与 `notes`，直接发布热更（等效于下方 curl 发版）。
 

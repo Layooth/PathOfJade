@@ -163,6 +163,8 @@ static func can_switch(element: String) -> Dictionary:
 		return {"ok": false, "reason": "需炼气七层开启"}
 	if not ELEMENT_KEYS.has(element):
 		return {"ok": false, "reason": "未知五行方向"}
+	if get_grade() <= 0:
+		return {"ok": false, "reason": "纯化至四灵根后方可导引"}
 	if element == get_element():
 		return {"ok": false, "reason": "当前已是该主灵根"}
 	if GameState.get_item_count(DataRegistry.SPIRIT_STONE) < get_switch_cost():
@@ -254,25 +256,36 @@ static func get_effect_text(element: String, grade: int) -> String:
 
 
 static func get_summary() -> Array:
+	return get_grade_summary(get_grade(), get_element())
+
+
+## 指定品阶 / 方向的完整加成预览；用于洗髓下一阶与五灵根方向预告。
+static func get_grade_summary(grade: int, element: String = "") -> Array:
 	var out: Array = []
-	var base_med := get_bonus("meditate_cultivation")
-	var base_trib := get_bonus("tribulation_reduction")
-	if base_med > 0.0:
-		out.append({"label": "吐纳修为", "value": "+%.0f%%" % (base_med * 100.0)})
-	if base_trib > 0.0:
-		out.append({"label": "渡劫抗性", "value": "+%.0f%%" % (base_trib * 100.0)})
-	if get_grade() <= 0:
+	var g := clampi(grade, 0, MAX_GRADE)
+	if g <= 0:
 		return out
-	for key in ["attack_pct", "hp_def_pct", "crit_chance", "farm_growth_reduction"]:
-		var value := get_bonus(key)
-		if value > 0.0:
-			out.append({"label": _bonus_label(key), "value": "+%.0f%%" % (value * 100.0)})
-	var element := get_element()
-	var i := _index()
-	if element == "metal" or element == "wood" or element == "fire":
+	var key := element if ELEMENT_KEYS.has(element) else get_element()
+	var i := clampi(g - 1, 0, ELEMENT_ATTACK.size() - 1)
+	var med := GRADE_MEDITATE[g] + (ELEMENT_WATER_CULTIVATION[i] if key == "water" else 0.0)
+	var trib := GRADE_TRIBULATION[g] + (ELEMENT_EARTH_TRIBULATION[i] if key == "earth" else 0.0)
+	if med > 0.0:
+		out.append({"label": "吐纳修为", "value": "+%.0f%%" % (med * 100.0)})
+	if trib > 0.0:
+		out.append({"label": "渡劫抗性", "value": "+%.0f%%" % (trib * 100.0)})
+	if key == "metal":
+		out.append({"label": "攻击力", "value": "+%.0f%%" % (ELEMENT_ATTACK[i] * 100.0)})
 		out.append({"label": "对应百艺耗时", "value": "-%.0f%%" % (ELEMENT_INTERVAL[i] * 100.0)})
-	if element == "water":
+	elif key == "wood":
+		out.append({"label": "灵田生长", "value": "-%.0f%%" % (ELEMENT_FARM_GROWTH[i] * 100.0)})
+		out.append({"label": "对应百艺耗时", "value": "-%.0f%%" % (ELEMENT_INTERVAL[i] * 100.0)})
+	elif key == "water":
 		out.append({"label": "丹符双倍", "value": "+%.0f%%" % (ELEMENT_WATER_DOUBLE[i] * 100.0)})
+	elif key == "fire":
+		out.append({"label": "会心率", "value": "+%.0f%%" % (ELEMENT_FIRE_CRIT[i] * 100.0)})
+		out.append({"label": "对应百艺耗时", "value": "-%.0f%%" % (ELEMENT_INTERVAL[i] * 100.0)})
+	elif key == "earth":
+		out.append({"label": "气血与防御", "value": "+%.0f%%" % (ELEMENT_EARTH_HP_DEF[i] * 100.0)})
 	return out
 
 

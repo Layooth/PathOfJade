@@ -1,6 +1,6 @@
 class_name SettingsPanel
 extends Control
-## 设置与仙籍：画面音效、自动托管、仙籍云篆、散功重修、开发者调试。
+## 设置与仙籍：画面音效、自动托管、仙籍云篆、散功重修、游戏内检查更新。
 
 ## 字号三档：按钮只显示纯中文描述，缩放倍率仍为 0.95 / 1.05 / 1.20
 const FONT_SCALE_OPTIONS: Array = [
@@ -27,20 +27,17 @@ const BGM_MODE_OPTIONS: Array = [
 	{"value": 0, "label": "随境而变"},
 	{"value": 1, "label": "轮流雅奏"},
 ]
-## 开发者调试连点彩蛋：1.5 秒窗口内累计 7 次；第 4~6 次提示剩余次数
-const DEBUG_UNLOCK_TAPS: int = 7
-const DEBUG_UNLOCK_HINT_FROM: int = 4
-const DEBUG_UNLOCK_WINDOW_MS: int = 1500
+## 游戏内检查更新：手动 15 秒防连点，静默检测由 MainShell 每 15 分钟统一发起
+const UPDATE_CHECK_COOLDOWN_MS: int = 15000
+const BOOT_SCENE_PATH: String = "res://ui/BootScene.tscn"
+const BootSceneScript: Script = preload("res://ui/BootScene.gd")
+const PatchNotesBridgeScript: Script = preload("res://ui/components/PatchNotesBridge.gd")
+const ApkUpdateBridgeScript: Script = preload("res://ui/components/ApkUpdateBridge.gd")
 
-var _debug_panel: PanelContainer
-var _debug_body: VBoxContainer
 var _about_card: PanelContainer
 var _version_label: Label
 var _stat_value_labels: Dictionary = {}
 var _scroll: ScrollContainer
-## 连点状态只存内存：不写存档，重启游戏自动回到隐藏态
-var _debug_tap_count: int = 0
-var _debug_last_tap_ms: int = 0
 ## 原生 versionName 读成功后缓存，避免每次切页都做一次 JNI 往返
 var _audio_slider: HSlider
 var _audio_volume_label: Label
@@ -59,6 +56,16 @@ var _logout_button: Button
 var _patch_version_label: Label
 ## 更新日志入口：44px 热区，随时回看本地保存的各卷更新说明
 var _update_log_button: Button
+## 检查更新入口 + 新卷徽标
+var _check_update_button: Button
+var _update_badge: Label
+var _pending_update_patch: Dictionary = {}
+var _check_update_busy: bool = false
+var _last_update_check_ms: int = -UPDATE_CHECK_COOLDOWN_MS
+var _force_update_check: bool = false
+var _feedback_button: Button
+var _feedback_busy: bool = false
+var _feedback_category: String = "bug"
 
 
 func _ready() -> void:
@@ -75,6 +82,11 @@ func _ready() -> void:
 	_refresh_audio_volume_label()
 	_refresh_music_volume_label()
 	_refresh_stats()
+
+
+func _exit_tree() -> void:
+	if EventBus.patch_update_available.is_connected(_on_patch_update_available):
+		EventBus.patch_update_available.disconnect(_on_patch_update_available)
 
 
 func _build() -> void:
@@ -262,18 +274,16 @@ func _build() -> void:
 	danger_box.add_child(_reset_button)
 	_apply_reset_idle_style()
 
-	# ================================================================ 关于（仅玩家向信息，整卡为连点热区）
+	# ================================================================ 关于（玩家向信息）
 	_build_about_card(body)
-
-	# ================================================================ 开发者调试（连点彩蛋解锁，默认隐藏）
-	_build_debug_card(body)
+	if not EventBus.patch_update_available.is_connected(_on_patch_update_available):
+		EventBus.patch_update_available.connect(_on_patch_update_available)
 
 	ThemeBuilder.prepare_touch(root)
 
 
 func _patch_version_text() -> String:
-	var rev := CloudSaveManager.get_current_patch_rev()
-	return "天道初开" if rev <= 0 else "天道第 %d 卷" % rev
+	return BootSceneScript.patch_rev_label(BootSceneScript.local_installed_rev())
 
 
 func _build_cloud_section(parent: VBoxContainer) -> void:
@@ -526,14 +536,11 @@ func _refresh_vibration_buttons() -> void:
 		_style_segment_button(button, selected)
 
 
-# ---------------------------------------------------------------- 关于 / 连点彩蛋
+# ---------------------------------------------------------------- 关于 / 检查更新
 
-## 整张「关于」卡片即热区：PASS 让它照常接收轻点、又不吞外层 ScrollContainer 的滑动。
-## 不再使用 Button：Button 会在按下时 accept_event，且样式/焦点语义都与「一张说明卡」不符。
+## 关于卡片仅承载玩家向信息与更新入口，不绑定任何隐藏手势。
 func _build_about_card(parent: VBoxContainer) -> void:
 	_about_card = ThemeBuilder.card_panel(ThemeBuilder.COLOR_CARD, ThemeBuilder.COLOR_BORDER, 12, 12)
-	_about_card.mouse_filter = Control.MOUSE_FILTER_PASS
-	_about_card.gui_input.connect(_on_about_card_gui_input)
 	parent.add_child(_about_card)
 	var box := ThemeBuilder.vbox(8)
 	_about_card.add_child(box)
@@ -547,33 +554,57 @@ func _build_about_card(parent: VBoxContainer) -> void:
 	_version_label = ThemeBuilder.label("版本 v%s" % get_app_version(),
 		ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_TEXT_DIM)
 	box.add_child(_version_label)
-	# 版次行 + 更新日志入口并排：按钮保持 44px 触控高度
+	# 版次行 + 双操作行：检查更新 / 更新日志均为 44px 热区
 	var patch_row := ThemeBuilder.hbox(8)
 	box.add_child(patch_row)
 	_patch_version_label = ThemeBuilder.label(_patch_version_text(),
 		ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_TEXT_SECONDARY)
 	_patch_version_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	patch_row.add_child(_patch_version_label)
-	patch_row.add_child(ThemeBuilder.expander())
+
+	var action_row := ThemeBuilder.hbox(8)
+	box.add_child(action_row)
+	_check_update_button = ThemeBuilder.small_button("检查更新")
+	_check_update_button.custom_minimum_size = Vector2(104, ThemeBuilder.TOUCH_MIN)
+	_check_update_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	ThemeBuilder.apply_font_size(_check_update_button, ThemeBuilder.FONT_BODY)
+	_check_update_button.pressed.connect(_on_check_update_pressed)
+	action_row.add_child(_check_update_button)
+	_update_badge = ThemeBuilder.label("有新版", ThemeBuilder.FONT_CAPTION,
+		ThemeBuilder.COLOR_TEXT_DANGER)
+	ThemeBuilder.apply_font_size(_update_badge, ThemeBuilder.FONT_CAPTION)
+	_update_badge.custom_minimum_size = Vector2(0, ThemeBuilder.TOUCH_MIN)
+	_update_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_update_badge.visible = false
+	action_row.add_child(_update_badge)
+	_feedback_button = ThemeBuilder.small_button("问题反馈")
+	_feedback_button.custom_minimum_size = Vector2(96, ThemeBuilder.TOUCH_MIN)
+	_feedback_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ThemeBuilder.apply_font_size(_feedback_button, ThemeBuilder.FONT_BODY)
+	_feedback_button.pressed.connect(_show_feedback_sheet)
+	action_row.add_child(_feedback_button)
+	action_row.add_child(ThemeBuilder.expander())
 	_update_log_button = ThemeBuilder.small_button("更新日志")
 	_update_log_button.custom_minimum_size = Vector2(96, ThemeBuilder.TOUCH_MIN)
 	_update_log_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	ThemeBuilder.apply_font_size(_update_log_button, ThemeBuilder.FONT_CAPTION)
+	ThemeBuilder.apply_font_size(_update_log_button, ThemeBuilder.FONT_BODY)
 	_update_log_button.pressed.connect(_show_update_log)
-	patch_row.add_child(_update_log_button)
+	action_row.add_child(_update_log_button)
 
 
 ## 更新日志：底包版本 + 当前热更卷 + 本地保存的近几卷说明（倒序）
 func _show_update_log() -> void:
 	if AudioManager != null:
 		AudioManager.play_tap()
-	var current_rev := CloudSaveManager.get_current_patch_rev()
-	var notes: Array = CloudSaveManager.get_patch_notes()
+	var current_rev: int = BootSceneScript.local_installed_rev()
+	if PatchNotesBridgeScript.need_refresh(current_rev):
+		await PatchNotesBridgeScript.refresh_from_server()
+	var notes: Array = PatchNotesBridgeScript.read_notes()
 	var rows: Array = []
 	var head := ThemeBuilder.vbox(4)
 	var head_text := ThemeBuilder.wrap_label(
 		"当前版本 v%s · 当前热更：%s" % [get_app_version(),
-			"天道初开" if current_rev <= 0 else "天道第 %d 卷" % current_rev],
+			BootSceneScript.patch_rev_label(current_rev)],
 		ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_TEXT_SECONDARY)
 	ThemeBuilder.apply_font_size(head_text, ThemeBuilder.FONT_CAPTION)
 	head.add_child(head_text)
@@ -591,14 +622,17 @@ func _show_update_log() -> void:
 			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			var col := ThemeBuilder.vbox(4)
 			card.add_child(col)
+			var stamp_text: String = PatchNotesBridgeScript.format_local_server_time(
+				str(note.get("created_at", "")), true)
+			if stamp_text == "":
+				stamp_text = "未记时辰"
 			var title := ThemeBuilder.label(
-				"天道第 %d 卷 · %s" % [int(note.get("rev", 0)),
-					CloudSaveManager.format_patch_date(
-						String(note.get("created_at", "")))],
+				"天道第 %d 卷 · %s" % [int(note.get("rev", 0)), stamp_text],
 				ThemeBuilder.FONT_BODY_SUB, ThemeBuilder.COLOR_TEXT_TITLE_GOLD)
 			ThemeBuilder.apply_font_size(title, ThemeBuilder.FONT_BODY_SUB)
 			col.add_child(title)
-			var body := ThemeBuilder.wrap_label(String(note.get("notes", "")),
+			var note_text: String = PatchNotesBridgeScript.note_text(note)
+			var body := ThemeBuilder.wrap_label(note_text,
 				ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_TEXT)
 			ThemeBuilder.apply_font_size(body, ThemeBuilder.FONT_CAPTION)
 			col.add_child(body)
@@ -617,133 +651,135 @@ func _refresh_version() -> void:
 		_version_label.text = text_value
 
 
-## 客户端展示版本唯一出口：不再读 APK versionName / ProjectSettings。
+## 客户端展示版本出口：热更常量与真实底包取语义化较高者。
 func get_app_version() -> String:
-	return ThemeBuilder.APP_DISPLAY_VERSION
+	return ThemeBuilder.get_display_version()
 
 
-func _on_about_card_gui_input(event: InputEvent) -> void:
-	# 只认「按下」这一下。emulate_touch_from_mouse 开启时同一次点击会同时派发
-	# InputEventScreenTouch 与 InputEventMouseButton，这里只取其一，避免一次点击算两次。
-	var tapped := false
-	var touch := event as InputEventScreenTouch
-	if touch != null:
-		tapped = touch.pressed
-	elif not Input.is_emulating_touch_from_mouse():
-		var mouse_button := event as InputEventMouseButton
-		tapped = mouse_button != null and mouse_button.pressed \
-			and mouse_button.button_index == MOUSE_BUTTON_LEFT
-	if tapped:
-		_count_debug_tap()
+# ---------------------------------------------------------------- 检查更新
+
+func _is_editor_debug() -> bool:
+	# _force_update_check 仅供 headless 探针绕开编辑器特性字，正式 UI 无任何入口
+	return not _force_update_check and OS.has_feature("editor")
 
 
-func _count_debug_tap() -> void:
-	# 已解锁时不再计数，避免 Toast 反复打扰
-	if _debug_panel != null and _debug_panel.visible:
+func _on_check_update_pressed() -> void:
+	await check_for_update(true)
+
+
+func _silent_save_for_apk() -> void:
+	if CloudSaveManager == null or not CloudSaveManager.has_token() \
+			or CloudSaveManager.is_offline_mode:
 		return
+	CloudSaveManager.call("upload_save", false)
+
+
+## 返回 status：editor / cooldown / busy / error / latest / update
+func check_for_update(manual: bool) -> Dictionary:
+	if _check_update_busy:
+		return {"status": "busy"}
 	var now := Time.get_ticks_msec()
-	if now - _debug_last_tap_ms > DEBUG_UNLOCK_WINDOW_MS:
-		_debug_tap_count = 0
-	_debug_last_tap_ms = now
-	_debug_tap_count += 1
-	if _debug_tap_count >= DEBUG_UNLOCK_TAPS:
-		_unlock_debug_panel()
-		return
-	# 第 4~6 次给剩余次数提示，前三次静默（避免误触时刷屏）
-	if _debug_tap_count >= DEBUG_UNLOCK_HINT_FROM:
-		EventBus.toast.emit("再轻点 %d 次开启调试" % (DEBUG_UNLOCK_TAPS - _debug_tap_count))
+	if manual and now - _last_update_check_ms < UPDATE_CHECK_COOLDOWN_MS:
+		EventBus.toast.emit("天机尚在推演，稍后再试")
+		return {"status": "cooldown"}
+	if _is_editor_debug():
+		if manual:
+			EventBus.toast.emit("当前为本地调试模式")
+		return {"status": "editor"}
+	_last_update_check_ms = now
+	_check_update_busy = true
+	if _check_update_button != null:
+		_check_update_button.disabled = true
+	var current_rev: int = BootSceneScript.current_effective_rev()
+	var result: Dictionary = await ApkUpdateBridgeScript.fetch_version_info(current_rev)
+	_check_update_busy = false
+	if _check_update_button != null:
+		_check_update_button.disabled = false
+	if not bool(result.get("ok", false)):
+		if manual:
+			EventBus.toast.emit("灵脉暂阻，稍后再问天道")
+		return {"status": "error", "message": String(result.get("message", ""))}
+	var data: Dictionary = result.get("data", {})
+	# 整包优先：只要底包落后，就先点亮「有新版」并弹出整包引导，不进入热更分支。
+	var apk: Dictionary = ApkUpdateBridgeScript.normalize_release(
+		data.get("latest_apk", null))
+	if ApkUpdateBridgeScript.is_newer(apk):
+		if _update_badge != null:
+			_update_badge.text = "有新版"
+			_update_badge.visible = true
+		EventBus.patch_update_available.emit(true)
+		await ApkUpdateBridgeScript.prompt_when_clear(apk,
+			Callable(self, "_silent_save_for_apk"), get_tree())
+		return {"status": "apk_update", "apk": apk}
+	var latest := int(data.get("latest_patch_rev", 0))
+	if latest <= current_rev:
+		set_pending_update({})
+		EventBus.patch_update_available.emit(false)
+		if manual:
+			EventBus.toast.emit("玉简已是最新（%s）"
+				% BootSceneScript.patch_rev_label(BootSceneScript.local_installed_rev()))
+		return {"status": "latest", "rev": current_rev}
+	var patch := _pick_newest_patch(data.get("patches", []), latest)
+	set_pending_update(patch)
+	EventBus.patch_update_available.emit(true)
+	if manual:
+		_show_update_sheet(patch)
+	return {"status": "update", "rev": latest, "patch": patch}
 
 
-# ---------------------------------------------------------------- 开发者调试（默认隐藏）
-
-func _build_debug_card(parent: VBoxContainer) -> void:
-	_debug_panel = ThemeBuilder.card_panel(ThemeBuilder.COLOR_CARD, ThemeBuilder.COLOR_BORDER, 12, 12)
-	_debug_panel.visible = false
-	parent.add_child(_debug_panel)
-	var debug_box := ThemeBuilder.vbox(8)
-	_debug_panel.add_child(debug_box)
-
-	var debug_head := ThemeBuilder.hbox(8)
-	debug_box.add_child(debug_head)
-	debug_head.add_child(ThemeBuilder.card_title_label("开发者调试",
-		ThemeBuilder.FONT_CARD_TITLE, ThemeBuilder.COLOR_AMBER))
-	debug_head.add_child(ThemeBuilder.expander())
-	var hide_button := ThemeBuilder.small_button("隐藏")
-	hide_button.custom_minimum_size = Vector2(56, ThemeBuilder.TOUCH_MIN)
-	ThemeBuilder.apply_font_size(hide_button, ThemeBuilder.FONT_CAPTION)
-	hide_button.tooltip_text = "收起开发者调试（重启游戏后仍为隐藏）"
-	hide_button.pressed.connect(_on_debug_hide_pressed)
-	debug_head.add_child(hide_button)
-
-	_debug_body = ThemeBuilder.vbox(8)
-	debug_box.add_child(_debug_body)
-
-	_debug_body.add_child(ThemeBuilder.section_title_label("闭关推演", ThemeBuilder.FONT_CAPTION))
-	var offline_row := ThemeBuilder.hbox(6)
-	_debug_body.add_child(offline_row)
-	var sim30 := ThemeBuilder.button("闭关 30 分")
-	sim30.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ThemeBuilder.apply_font_size(sim30, 13)
-	sim30.pressed.connect(_simulate.bind(0.5))
-	offline_row.add_child(sim30)
-	var sim2 := ThemeBuilder.button("闭关 2 小时")
-	sim2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ThemeBuilder.apply_font_size(sim2, 13)
-	sim2.pressed.connect(_simulate.bind(2.0))
-	offline_row.add_child(sim2)
-	var sim8 := ThemeBuilder.button("闭关 8 小时")
-	sim8.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ThemeBuilder.apply_font_size(sim8, 13)
-	sim8.pressed.connect(_simulate.bind(8.0))
-	offline_row.add_child(sim8)
-	_debug_body.add_child(ThemeBuilder.wrap_label(
-		"推演将真实计入道行并写入玉简。神游归来时亦会补算所得（≥5 秒静默入账，≥60 秒呈报玉简）。", 11))
-
-	_debug_body.add_child(ThemeBuilder.section_title_label("生命周期", ThemeBuilder.FONT_CAPTION))
-	var life_row := ThemeBuilder.hbox(6)
-	_debug_body.add_child(life_row)
-	var life20 := ThemeBuilder.button("神游 20 秒")
-	life20.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ThemeBuilder.apply_font_size(life20, 13)
-	life20.pressed.connect(_on_lifecycle_test.bind(20.0))
-	life_row.add_child(life20)
-	var life90 := ThemeBuilder.button("神游 90 秒")
-	life90.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ThemeBuilder.apply_font_size(life90, 13)
-	life90.pressed.connect(_on_lifecycle_test.bind(90.0))
-	life_row.add_child(life90)
-	_debug_body.add_child(ThemeBuilder.wrap_label(
-		"20 秒：顶部轻量提示（静默补算）；90 秒：弹出「闭关收益玉简」。真机上锁屏 / 切应用即触发同一逻辑。", 11))
+func _pick_newest_patch(patches_value: Variant, latest: int) -> Dictionary:
+	var patches: Array = patches_value if typeof(patches_value) == TYPE_ARRAY else []
+	var best := Dictionary()
+	var best_rev := 0
+	for value in patches:
+		if typeof(value) != TYPE_DICTIONARY:
+			continue
+		var patch: Dictionary = value
+		var rev := int(patch.get("rev", 0))
+		if rev > best_rev:
+			best_rev = rev
+			best = patch.duplicate(true)
+	if best.is_empty() or best_rev != latest:
+		best = {"rev": latest, "notes": "新卷已现，稍后即可摹录。", "size": 0}
+	return best
 
 
-func _unlock_debug_panel() -> void:
-	_debug_tap_count = 0
-	_debug_last_tap_ms = 0
-	if _debug_panel == null:
-		return
-	_debug_panel.visible = true
-	# 主动操作：轻震一次（移动端前台才生效，桌面自动忽略）
-	GameState.vibrate_light()
-	EventBus.toast.emit("已开启开发者调试")
-	_scroll_to_debug()
+func set_pending_update(patch: Dictionary) -> void:
+	_pending_update_patch = patch.duplicate(true)
+	if _update_badge != null:
+		_update_badge.text = "有新卷"
+		_update_badge.visible = not _pending_update_patch.is_empty()
 
 
-func _on_debug_hide_pressed() -> void:
-	_debug_tap_count = 0
-	_debug_last_tap_ms = 0
-	if _debug_panel != null:
-		_debug_panel.visible = false
+func _on_patch_update_available(has_update: bool) -> void:
+	if not has_update and _pending_update_patch.is_empty():
+		if _update_badge != null:
+			_update_badge.visible = false
 
 
-## 解锁后等两帧让容器完成重排，再把调试卡滚入视野（只动面板内 ScrollContainer）
-func _scroll_to_debug() -> void:
-	if _scroll == null or _debug_panel == null:
-		return
-	await get_tree().process_frame
-	await get_tree().process_frame
-	if _scroll == null or not is_instance_valid(_debug_panel):
-		return
-	_scroll.ensure_control_visible(_debug_panel)
+func _show_update_sheet(patch: Dictionary) -> void:
+	var rev := int(patch.get("rev", 0))
+	var size_mb := float(patch.get("size", 0)) / 1048576.0
+	var notes := String(patch.get("notes", ""))
+	if notes == "":
+		notes = "新卷已现，尚未附言。"
+	BottomSheet.show_text("发现新卷 · 天道第 %d 卷" % rev, [
+		{"text": "新卷", "desc": "天道第 %d 卷" % rev},
+		{"text": "补丁大小", "desc": "%.2f MB" % size_mb},
+		{"text": "更新说明", "desc": notes},
+		{"text": "立即更新", "primary": true,
+			"callback": Callable(self, "_apply_update_now")},
+		{"text": "稍后再说", "callback": func() -> void: pass},
+	], ThemeBuilder.COLOR_TEXT_TITLE_GOLD)
+
+
+func _apply_update_now() -> void:
+	if BottomSheet.instance != null and is_instance_valid(BottomSheet.instance):
+		BottomSheet.instance.hide_sheet()
+	SaveManager.save_game(false)
+	if CloudSaveManager.has_token() and not CloudSaveManager.is_offline_mode:
+		CloudSaveManager.upload_save(false)
+	SceneTransition.transition_to_scene(BOOT_SCENE_PATH, "正在迎接天道新卷...")
 
 
 # ---------------------------------------------------------------- 字号档位
@@ -917,6 +953,121 @@ func _refresh_music_volume_label() -> void:
 	_music_volume_label.text = "音量 %d%%" % int(round(volume * 100.0))
 
 
+# ---------------------------------------------------------------- 问题反馈
+
+func _on_feedback_pressed() -> void:
+	_show_feedback_sheet()
+
+
+func _ensure_feedback_input_visible(control: Control) -> void:
+	await get_tree().process_frame
+	if BottomSheet.instance != null and is_instance_valid(BottomSheet.instance):
+		BottomSheet.instance.ensure_control_visible(control)
+
+
+func _show_feedback_sheet() -> void:
+	if not CloudSaveManager.has_token() or CloudSaveManager.is_offline_mode:
+		EventBus.toast.emit("请先登录仙籍再提交反馈")
+		return
+	_feedback_category = "bug"
+	var box := ThemeBuilder.vbox(10)
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	var type_row := ThemeBuilder.hbox(6)
+	type_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var type_defs := [
+		{"key": "bug", "text": "异常反馈"},
+		{"key": "suggestion", "text": "玩法建议"},
+		{"key": "other", "text": "其他"},
+	]
+	var type_buttons: Dictionary = {}
+	for def_value in type_defs:
+		var def: Dictionary = def_value
+		var key := String(def["key"])
+		var button := ThemeBuilder.small_button(String(def["text"]))
+		button.custom_minimum_size = Vector2(0, ThemeBuilder.TOUCH_MIN)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ThemeBuilder.apply_font_size(button, ThemeBuilder.FONT_BODY)
+		button.pressed.connect(func() -> void: _select_feedback_category(key, type_buttons))
+		type_row.add_child(button)
+		type_buttons[key] = button
+	box.add_child(type_row)
+	_apply_feedback_type_styles(type_buttons, _feedback_category)
+
+	var edit := TextEdit.new()
+	edit.placeholder_text = "请简述遇到的问题或建议（5 至 500 字）"
+	edit.custom_minimum_size = Vector2(0, 120)
+	edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ThemeBuilder.apply_font_size(edit, ThemeBuilder.FONT_BODY_SUB)
+	edit.focus_entered.connect(_ensure_feedback_input_visible.bind(edit))
+	box.add_child(edit)
+
+	var count_label := ThemeBuilder.label("0 / 500 字", ThemeBuilder.FONT_CAPTION,
+		ThemeBuilder.COLOR_TEXT_SECONDARY)
+	ThemeBuilder.apply_font_size(count_label, ThemeBuilder.FONT_CAPTION)
+	edit.text_changed.connect(func() -> void:
+		count_label.text = "%d / 500 字" % edit.text.strip_edges().length())
+	box.add_child(count_label)
+
+	var hint := ThemeBuilder.wrap_label(
+		"提交时将自动附带当前版本、卷数与设备类型，便于排查。",
+		ThemeBuilder.FONT_CAPTION, ThemeBuilder.COLOR_TEXT_DIM)
+	ThemeBuilder.apply_font_size(hint, ThemeBuilder.FONT_CAPTION)
+	box.add_child(hint)
+
+	var submit_button := ThemeBuilder.button("呈报仙盟", true)
+	submit_button.custom_minimum_size = Vector2(0, ThemeBuilder.TOUCH_MIN)
+	ThemeBuilder.apply_font_size(submit_button, ThemeBuilder.FONT_BODY)
+	submit_button.pressed.connect(_submit_feedback.bind(edit, submit_button))
+	box.add_child(submit_button)
+	ThemeBuilder.prepare_touch(box)
+	BottomSheet.show_text("玉简呈报 · 问题反馈", [{"custom": box}])
+
+
+func _select_feedback_category(key: String, buttons: Dictionary) -> void:
+	_feedback_category = key
+	_apply_feedback_type_styles(buttons, key)
+
+
+func _apply_feedback_type_styles(buttons: Dictionary, selected: String) -> void:
+	for key in buttons.keys():
+		var button: Button = buttons[key]
+		ThemeBuilder.apply_toggle_button(button, String(key) == selected)
+
+
+func _submit_feedback(edit: TextEdit, submit_button: Button) -> void:
+	if _feedback_busy:
+		return
+	var content := edit.text.strip_edges()
+	if content.length() < 5 or content.length() > 500:
+		EventBus.toast.emit("呈报内容需为 5 至 500 字")
+		return
+	_feedback_busy = true
+	submit_button.disabled = true
+	if _feedback_button != null:
+		_feedback_button.disabled = true
+	var realm := GameState.get_realm()
+	var meta := {
+		"app_version": get_app_version(),
+		"patch_rev": BootSceneScript.current_effective_rev(),
+		"platform": OS.get_name(),
+		"realm_name": realm.display_name if realm != null else "",
+	}
+	var result: Dictionary = await CloudSaveManager.submit_feedback(
+		_feedback_category, content, meta)
+	_feedback_busy = false
+	submit_button.disabled = false
+	if _feedback_button != null:
+		_feedback_button.disabled = false
+	if not bool(result.get("ok", false)):
+		var message := String(result.get("message", ""))
+		EventBus.toast.emit(message if message != "" else "呈报未能送达，请稍后再试")
+		return
+	if BottomSheet.instance != null and is_instance_valid(BottomSheet.instance):
+		BottomSheet.instance.hide_sheet()
+	EventBus.toast.emit("反馈已呈报仙盟，多谢道友指点")
+
+
 # ---------------------------------------------------------------- 散功重修 / 退出仙籍
 
 func _show_confirm_sheet(title_text: String, note_text: String,
@@ -1024,40 +1175,13 @@ func _apply_reset_idle_style() -> void:
 
 func _on_visibility_changed() -> void:
 	if not visible:
-		# 离开设置页即清零连点，避免半截序列带到下次进入
-		_debug_tap_count = 0
-		_debug_last_tap_ms = 0
 		return
-	# 每次切入设置页实时刷新道途统计、云篆状态与版本号（Android 重装新 APK 后无需改代码）
+	# 每次切入设置页实时刷新道途统计、云篆状态与版本号（热更后立即生效）
 	_refresh_stats()
 	_refresh_cloud_status()
 	if _patch_version_label != null:
 		_patch_version_label.text = _patch_version_text()
 	_refresh_version()
-
-
-# ---------------------------------------------------------------- 调试
-
-func _simulate(hours: float) -> void:
-	var has_activity := CombatEngine.is_active()
-	for slot in range(GameState.SLOT_COUNT):
-		if GameState.get_active_action(slot) != "":
-			has_activity = true
-	if not has_activity:
-		EventBus.toast.emit("请先运转一门功课，再推演闭关所得")
-		return
-	SaveManager.simulate_offline(hours)
-
-
-func _on_lifecycle_test(seconds: float) -> void:
-	var has_activity := CombatEngine.is_active()
-	for slot in range(GameState.SLOT_COUNT):
-		if GameState.get_active_action(slot) != "":
-			has_activity = true
-	if not has_activity:
-		EventBus.toast.emit("请先运转一门功课，再测试神游补算")
-		return
-	SaveManager.debug_suspend_resume(seconds)
 
 
 func _on_game_loaded() -> void:

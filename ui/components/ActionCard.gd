@@ -714,6 +714,9 @@ func _show_detail() -> void:
 			"label": "本次采获" if action.inputs.is_empty() else "配方产出",
 			"value": " · ".join(outputs), "color": ThemeBuilder.COLOR_TEXT_JADE,
 		})
+		# 属性/效用紧贴配方产出：锻造给凡品与极品对照，丹符给核心效用。
+		for item_id in action.outputs.keys():
+			rows.append_array(_product_effect_rows(String(item_id)))
 	if not action.inputs.is_empty():
 		var inputs: Array[String] = []
 		for item_id in action.inputs.keys():
@@ -722,8 +725,9 @@ func _show_detail() -> void:
 				DataRegistry.get_item_name(String(item_id)),
 				int(action.inputs[item_id]),
 				GameFormulas.format_num(float(GameState.get_item_count(String(item_id))))])
+		# 多原料换行展示，避免行尾残留孤立的「·」。
 		rows.append({
-			"label": "所需原料", "value": " · ".join(inputs),
+			"label": "所需原料", "value": ThemeBuilder.protect_phrases("\n".join(inputs)),
 			"color": ThemeBuilder.COLOR_TEXT_PRIMARY,
 		})
 	rows.append({
@@ -779,6 +783,122 @@ func _show_detail() -> void:
 		"rows": rows,
 		"note": note,
 	})
+
+
+## 产物属性 / 效用：紧贴「配方产出」，锻造先看凡品与极品对照，丹符看核心用途。
+func _product_effect_rows(item_id: String) -> Array:
+	var item := DataRegistry.get_item(item_id)
+	if item == null:
+		return []
+	var rows: Array = []
+	if item.is_equipment():
+		rows.append_array(_equipment_effect_rows(item))
+	elif item.is_consumable():
+		var utility := _consumable_utility(item)
+		if utility != "":
+			rows.append(_effect_row("产物效用", utility))
+	return rows
+
+
+func _equipment_effect_rows(item: ItemData) -> Array:
+	var base_text := _equipment_stat_text(item, 1.0)
+	var epic_text := _equipment_stat_text(item, GameState.get_quality_multiplier(2))
+	var rows: Array = []
+	if base_text != "":
+		rows.append(_effect_row("基础属性（凡品）", ThemeBuilder.protect_phrases(base_text)))
+	if epic_text != "":
+		rows.append(_effect_row("极品属性", ThemeBuilder.protect_phrases(epic_text)))
+	return rows
+
+
+func _equipment_stat_text(item: ItemData, quality_mult: float) -> String:
+	var parts: Array[String] = []
+	var attack := _scaled_stat(item.attack_bonus, quality_mult)
+	var accuracy := _scaled_stat(item.accuracy_bonus, quality_mult)
+	var max_hp := _scaled_stat(item.max_hp_bonus, quality_mult)
+	var defense := _scaled_stat(item.defense_bonus, quality_mult)
+	var crit := item.crit_bonus * quality_mult
+	var dodge := item.dodge_bonus * quality_mult
+	if attack > 0:
+		parts.append("攻击 +%d" % attack)
+	if max_hp > 0:
+		parts.append("气血 +%d" % max_hp)
+	if defense > 0:
+		parts.append("防御 +%d" % defense)
+	if accuracy > 0:
+		parts.append("命中 +%d" % accuracy)
+	if crit > 0.0:
+		parts.append("会心 +%s" % _percent_text(crit))
+	if dodge > 0.0:
+		parts.append("闪避 +%s" % _percent_text(dodge))
+	return " · ".join(parts)
+
+
+func _scaled_stat(value: int, quality_mult: float) -> int:
+	return int(round(float(value) * quality_mult))
+
+
+## 装备 crit / dodge 存档量级为百分点：2.0 = 2%，极品 2.8 = 2.8%。
+func _percent_text(value: float) -> String:
+	if absf(value - roundf(value)) < 0.05:
+		return "%d%%" % int(roundf(value))
+	return "%.1f%%" % value
+
+
+func _effect_row(label: String, value_text: String) -> Dictionary:
+	return {
+		"label": label,
+		"value": value_text,
+		"color": ThemeBuilder.COLOR_TEXT_PRIMARY,
+	}
+
+
+func _consumable_utility(item: ItemData) -> String:
+	var parts: Array[String] = []
+	if item.cultivation_gain > 0:
+		parts.append("修为 +%d" % item.cultivation_gain)
+	if item.heal_amount > 0:
+		parts.append("回血 +%d" % item.heal_amount)
+	if item.ward_ratio > 0.0:
+		parts.append("天雷减伤 %d%%" % int(round(item.ward_ratio * 100.0)))
+	var thunder := _thunder_effect(item.id)
+	if thunder != "":
+		parts.append(thunder)
+	var tribulation := _tribulation_usage(item.id)
+	if tribulation != "":
+		parts.append(tribulation)
+	return ThemeBuilder.protect_phrases(" · ".join(parts))
+
+
+func _thunder_effect(item_id: String) -> String:
+	for entry in DataRegistry.THUNDER_ITEMS:
+		var dict: Dictionary = entry
+		if String(dict.get("id", "")) != item_id:
+			continue
+		return "雷击真伤 %d" % int(dict.get("damage", 0))
+	return ""
+
+
+func _tribulation_usage(item_id: String) -> String:
+	match item_id:
+		"item_foundation_pill":
+			return "渡劫门票 · 筑基天劫"
+		"item_jindan_pill":
+			return "渡劫门票 · 结丹天劫"
+		"item_nascent_pill":
+			return "渡劫门票 · 碎婴天劫"
+		"item_trib_huashen":
+			return "渡劫门票 · 化神天劫"
+		"item_trib_lianxu":
+			return "渡劫门票 · 炼虚天劫"
+		"item_trib_heti":
+			return "渡劫门票 · 合体天劫"
+		"item_trib_dacheng":
+			return "渡劫门票 · 大乘天劫"
+		"item_ascension_pill":
+			return "渡劫门票 · 飞升天劫"
+		_:
+			return ""
 
 
 func _on_start_pressed() -> void:

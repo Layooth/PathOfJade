@@ -2489,7 +2489,8 @@ func _register_items() -> void:
 		item.description = String(dict.get("desc", ""))
 		item.category = int(dict.get("cat", CAT_MATERIAL))
 		item.element = int(dict.get("element", E_NONE))
-		item.sell_price = int(dict.get("sell", 1))
+		# 可入包物品必须有正售价；灵石虽不可出售，也保留内部正数避免除零/空价。
+		item.sell_price = maxi(1, int(dict.get("sell", 1)))
 		item.equip_slot = String(dict.get("slot", ""))
 		item.attack_bonus = int(dict.get("atk", 0))
 		item.defense_bonus = int(dict.get("def", 0))
